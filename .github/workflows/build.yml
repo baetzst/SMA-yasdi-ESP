@@ -13,6 +13,7 @@ jobs:
           python-version: "3.12"
       - run: pip install platformio
       - run: g++ -Wall -Wextra -Iinclude test/test_smanet.cpp -o /tmp/t && /tmp/t
+      - run: g++ -Wall -Wextra -Iinclude test/test_logbuf.cpp -o /tmp/l && /tmp/l
       - run: pio run -e ${{ matrix.env }}
       - uses: actions/upload-artifact@v4
         with:

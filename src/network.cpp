@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// WLAN (und beim WT32-ETH01 LAN). Ohne Verbindung wird ein eigener Access Point geoeffnet.
+#include <ESPmDNS.h>
+#include <WiFi.h>
+#ifdef USE_ETH
+#include <ETH.h>
+#endif
+#include "state.h"
+
+// nicht 192.168.4.1 (ESP-Standard): kollidiert mit Heimnetzen in 192.168.4.x
+static const IPAddress AP_IP(192, 168, 71, 1);
+static const char *AP_PASSWORD = "smasniffer";
+
+static bool apActive = false;
+static uint32_t offlineSince = 0;
+static String apName;
+
+static bool ethUp() {
+#ifdef USE_ETH
+  return ETH.linkUp() && (uint32_t)ETH.localIP() != 0;
+#else
+  return false;
+#endif
+}
+
+static String ethIp() {
+#ifdef USE_ETH
+  return ETH.localIP().toString();
+#else
+  return String();
+#endif
+}
+
+static void startAp() {
+  WiFi.mode(config.ssid.length() ? WIFI_AP_STA : WIFI_AP);
+  WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
+  apActive = WiFi.softAP(apName.c_str(), AP_PASSWORD);
+  Serial.printf("\nAccess Point %s, Passwort %s, http://%s\n", apName.c_str(), AP_PASSWORD,
+                AP_IP.toString().c_str());
+}
+
+void networkBegin() {
+  char name[20];
+  snprintf(name, sizeof(name), "SMA-ESP-%04X", (unsigned)(ESP.getEfuseMac() >> 32) & 0xFFFF);
+  apName = name;
+#ifdef USE_ETH
+  // WT32-ETH01: LAN8720, Adresse 1, Takt-Enable an GPIO16
+  ETH.begin(1, 16, 23, 18, ETH_PHY_LAN8720, ETH_CLOCK_GPIO0_IN);
+#endif
+  if (config.ssid.length()) {
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.setHostname("sma-esp");
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
+  } else {
+    WiFi.mode(WIFI_OFF);
+  }
+  offlineSince = millis();
+}
+
+void networkLoop() {
+  static uint32_t lastCheck = 0;
+  static bool mdnsStarted = false;
+  if (millis() - lastCheck < 1000) return;
+  lastCheck = millis();
+
+  bool online = WiFi.status() == WL_CONNECTED || ethUp();
+  if (online) {
+    offlineSince = millis();
+    if (apActive) {
+      WiFi.softAPdisconnect(true);
+      apActive = false;
+    }
+    if (!mdnsStarted && MDNS.begin("sma-esp")) {
+      MDNS.addService("http", "tcp", 80);
+      mdnsStarted = true;
+      Serial.printf("\n%s\n", networkStatus().c_str());
+    }
+    return;
+  }
+  // ohne WLAN-Daten kurz auf LAN warten, sonst 30 s auf die Verbindung
+  uint32_t wait = config.ssid.length() ? 30000 : 5000;
+  if (!apActive && millis() - offlineSince > wait) startAp();
+}
+
+String networkStatus() {
+  if (ethUp()) return "LAN " + ethIp();
+  if (WiFi.status() == WL_CONNECTED)
+    return "WLAN " + WiFi.localIP().toString() + " (" + String(WiFi.RSSI()) + " dBm)";
+  if (apActive) return "Access Point " + apName;
+  return "nicht verbunden";
+}
