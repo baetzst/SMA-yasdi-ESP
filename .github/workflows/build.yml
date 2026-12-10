@@ -4,6 +4,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         env: [esp32dev, esp32c3-supermini, wt32-eth01]
     steps:

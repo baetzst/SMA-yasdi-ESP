@@ -45,7 +45,7 @@ void networkBegin() {
   apName = name;
 #ifdef USE_ETH
   // WT32-ETH01: LAN8720, Adresse 1, Takt-Enable an GPIO16
-  ETH.begin(1, 16, 23, 18, ETH_PHY_LAN8720, ETH_CLOCK_GPIO0_IN);
+  ETH.begin(ETH_PHY_LAN8720, 1, 23, 18, 16, ETH_CLOCK_GPIO0_IN);
 #endif
   if (config.ssid.length()) {
     WiFi.persistent(false);
