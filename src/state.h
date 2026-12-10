@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include "logbuf.h"
 
-#define FW_VERSION "0.1.0-beta2"
+#define FW_VERSION "0.1.0-beta3"
 
 struct Config {
   String ssid;

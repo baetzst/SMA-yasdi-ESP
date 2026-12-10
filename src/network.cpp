@@ -43,6 +43,8 @@ void networkBegin() {
   char name[20];
   snprintf(name, sizeof(name), "SMA-ESP-%04X", (unsigned)(ESP.getEfuseMac() >> 32) & 0xFFFF);
   apName = name;
+  // TCP/IP-Stack starten, bevor der Webserver einen Socket oeffnet (sonst Absturz)
+  Network.begin();
 #ifdef USE_ETH
   // WT32-ETH01: LAN8720, Adresse 1, Takt-Enable an GPIO16
   ETH.begin(ETH_PHY_LAN8720, 1, 23, 18, 16, ETH_CLOCK_GPIO0_IN);
@@ -54,7 +56,9 @@ void networkBegin() {
     WiFi.setAutoReconnect(true);
     WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
   } else {
-    WiFi.mode(WIFI_OFF);
+#ifndef USE_ETH
+    startAp();  // nichts konfiguriert: sofort
+#endif
   }
   offlineSince = millis();
 }
