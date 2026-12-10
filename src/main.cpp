@@ -71,6 +71,11 @@ static void emit(uint32_t ms, SnifferLog::Type type, const uint8_t *data, uint8_
   if (!capturePaused) logBuffer.add(ms, type, data, len);
 }
 
+void logMessage(const String &text) {
+  size_t len = text.length() > 255 ? 255 : text.length();
+  emit(millis(), SnifferLog::TEXT, (const uint8_t *)text.c_str(), len);
+}
+
 static void flushLine() {
   if (lineLen) emit(lineStartMs, SnifferLog::RAW, line, lineLen);
   lineLen = 0;

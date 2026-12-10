@@ -15,6 +15,52 @@ static bool apActive = false;
 static uint32_t offlineSince = 0;
 static String apName;
 
+// WLAN-Ereignisse kommen aus einem anderen Task, ausgegeben wird in networkLoop()
+static volatile uint8_t pendingReason = 0;
+static volatile bool pendingIp = false;
+static String wifiError;
+
+static void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    uint8_t reason = info.wifi_sta_disconnected.reason;
+    if (reason != WIFI_REASON_ASSOC_LEAVE) pendingReason = reason;  // nicht selbst getrennt
+  } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    pendingIp = true;
+  }
+}
+
+static void reportWifi() {
+  static uint8_t lastReason = 0;
+  static uint32_t lastReport = 0;
+  if (pendingIp) {
+    pendingIp = false;
+    pendingReason = 0;
+    lastReason = 0;
+    wifiError = "";
+    logMessage("WLAN verbunden, IP " + WiFi.localIP().toString());
+  }
+  uint8_t reason = pendingReason;
+  if (!reason) return;
+  pendingReason = 0;
+  // gleiche Ursache hoechstens alle 10 s melden
+  if (reason == lastReason && millis() - lastReport < 10000) return;
+  lastReason = reason;
+  lastReport = millis();
+  wifiError = String(WiFi.disconnectReasonName((wifi_err_reason_t)reason)) + " (" + reason + ")";
+  if (reason == WIFI_REASON_NO_AP_FOUND) wifiError += ": Netz nicht gefunden";
+  else if (reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+           reason == WIFI_REASON_HANDSHAKE_TIMEOUT)
+    wifiError += ": Passwort pruefen";
+  logMessage("WLAN-Fehler " + wifiError);
+}
+
+// bei mehreren Zugangspunkten (Mesh, Repeater) alle Kanaele pruefen und den staerksten nehmen
+static void connectWifi() {
+  logMessage("WLAN: verbinde mit \"" + config.ssid + "\" (Passwort: " +
+             String(config.wifiPass.length()) + " Zeichen)");
+  WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
+}
+
 static bool ethUp() {
 #ifdef USE_ETH
   return ETH.linkUp() && (uint32_t)ETH.localIP() != 0;
@@ -56,6 +102,7 @@ void networkBegin() {
   apName = name;
   // TCP/IP-Stack starten, bevor der Webserver einen Socket oeffnet (sonst Absturz)
   Network.begin();
+  WiFi.onEvent(onWifiEvent);
 #ifdef USE_ETH
   // WT32-ETH01: LAN8720, Adresse 1, Takt-Enable an GPIO16
   ETH.begin(ETH_PHY_LAN8720, 1, 23, 18, 16, ETH_CLOCK_GPIO0_IN);
@@ -65,8 +112,11 @@ void networkBegin() {
     WiFi.mode(WIFI_STA);
     WiFi.setHostname("sma-esp");
     WiFi.setAutoReconnect(true);
-    WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    connectWifi();
   } else {
+    logMessage("WLAN: kein Netz eingetragen");
 #ifndef USE_ETH
     startAp();  // nichts konfiguriert: sofort
 #endif
@@ -86,6 +136,7 @@ void networkLoop() {
   static uint32_t lastCheck = 0, lastRetry = 0;
   static bool mdnsStarted = false;
   if (apActive) dns.processNextRequest();
+  reportWifi();
   if (millis() - lastCheck < 1000) return;
   lastCheck = millis();
 
@@ -111,7 +162,7 @@ void networkLoop() {
              millis() - lastRetry > 60000) {
     // solange niemand am AP haengt, ab und zu das WLAN erneut versuchen
     lastRetry = millis();
-    WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
+    connectWifi();
   }
 }
 
@@ -121,6 +172,7 @@ String networkStatus() {
   if (ethUp()) return "LAN " + ethIp();
   if (WiFi.status() == WL_CONNECTED)
     return "WLAN " + WiFi.localIP().toString() + " (" + String(WiFi.RSSI()) + " dBm)";
-  if (apActive) return "Access Point " + apName;
-  return "nicht verbunden";
+  String error = wifiError.length() ? " (WLAN: " + wifiError + ")" : String();
+  if (apActive) return "Access Point " + apName + error;
+  return "nicht verbunden" + error;
 }
