@@ -14,17 +14,20 @@ Noch nicht auf Hardware getestet.
 
 ## Weboberflaeche
 Kommt keine WLAN-Verbindung zustande (beim WT32-ETH01: und steckt kein LAN-Kabel),
-oeffnet der ESP den Access Point `SMA-ESP-xxxx`
-(Passwort `smasniffer`), Oberflaeche unter http://192.168.71.1. Im Heimnetz ist er unter
-http://sma-esp.local oder seiner IP erreichbar. Der WT32-ETH01 nutzt auch LAN.
+oeffnet der ESP den offenen Access Point `SMA-ESP-xxxx` mit Captive Portal,
+Oberflaeche unter http://192.168.4.1. Im Heimnetz ist er unter http://sma-esp.local
+oder seiner IP erreichbar.
 
-- Live-Log, Pause, Loeschen, Download als Textdatei (Puffer 64 KiB im RAM)
-- "Voll: anhalten" behaelt den Anfang einer Aufzeichnung, z. B. die Geraetesuche
-- WLAN, Baudrate, optionales Web-Passwort (Benutzer `admin`)
-- Firmware-Update (`firmware.bin` aus dem GitHub-Actions-Artefakt)
+- **Status:** Version, Netzwerk, Bus-Zaehler
+- **Einstellungen:** WLAN mit Netzsuche, Baudrate, optionales Web-Passwort (Benutzer `admin`),
+  Neustart, Werkseinstellungen
+- **Firmware:** Update mit `firmware.bin` aus dem GitHub-Actions-Artefakt
+- **Bus-Log:** Live-Ansicht, Pause, Leeren, Download (Puffer 64 KiB im RAM).
+  "Voll: anhalten" behaelt den Anfang einer Aufzeichnung, z. B. die Geraetesuche
 
-Das Web-Passwort geht unverschluesselt (HTTP) ueber das Netz.
-Vergessen: Flash loeschen (`pio run -t erase`) und neu flashen.
+Der Access Point ist ohne Passwort: Solange er offen ist, kann jeder in Reichweite die
+Einstellungen aendern, wenn kein Web-Passwort gesetzt ist. HTTP ist unverschluesselt.
+Web-Passwort vergessen: Flash loeschen (`pio run -t erase`) und neu flashen.
 
 ## Verdrahtung
 
@@ -41,7 +44,7 @@ DI / TXD des Moduls bleibt beim Sniffer unbeschaltet.
 ## Bauen und aufzeichnen
 
     pio run -e esp32dev -t upload
-Dann in der Weboberflaeche "Voll: anhalten" waehlen, das Log loeschen, yasdi2mqtt neu starten
+Dann im Reiter Bus-Log "Voll: anhalten" waehlen, das Log leeren, yasdi2mqtt neu starten
 (damit die Geraetesuche dabei ist) und nach ein paar Minuten das Log herunterladen.
 Kommen Bytes, aber keine Zeile mit `->`: A und B tauschen.
 Kommt gar nichts: pruefen, ob am Modul RXD und TXD anders herum bezeichnet sind.

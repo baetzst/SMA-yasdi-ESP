@@ -36,6 +36,13 @@ void saveConfig() {
   prefs.end();
 }
 
+void resetConfig() {
+  Preferences prefs;
+  prefs.begin("sma", false);
+  prefs.clear();
+  prefs.end();
+}
+
 void formatEntry(const SnifferLog::Entry &e, String &out) {
   char tmp[16];
   snprintf(tmp, sizeof(tmp), "[%9lu]", (unsigned long)e.ms);

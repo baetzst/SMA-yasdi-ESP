@@ -1,66 +1,107 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// Weboberflaeche: Live-Log, Download, Konfiguration, Firmware-Update.
+// Weboberflaeche mit Reitern: Status, Einstellungen, Firmware, Bus-Log.
+// Design wie bei logamatic-mqtt (github.com/baetzst/heat_can).
 #include <Update.h>
 #include <WebServer.h>
+#include <WiFi.h>
 #include "state.h"
 
 static WebServer server(80);
 static uint32_t restartAt = 0;
 static bool updateAllowed = false;
 
-static const char PAGE[] PROGMEM = R"HTML(<!doctype html>
-<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>SMA-Sniffer</title><style>
-body{font-family:sans-serif;max-width:70em;margin:1em auto;padding:0 .8em}
-pre{background:#111;color:#ddd;height:55vh;overflow:auto;padding:.6em;font-size:12px}
-fieldset{margin:1em 0}label{display:block;margin:.4em 0}button,.btn{margin-right:.4em}
-</style></head><body>
-<h2>SMA-Sniffer <small id="ver"></small></h2>
-<p id="status">...</p>
-<p>
-<button id="pause">Pause</button><button id="full"></button><button id="clear">Log l&ouml;schen</button>
-<a href="/download">Log herunterladen</a></p>
-<pre id="log"></pre>
-<form method="post" action="/config"><fieldset><legend>Konfiguration</legend>
-<label>WLAN-Name <input name="ssid" id="ssid" maxlength="32"></label>
-<label>WLAN-Passwort <input name="wifipass" type="password" maxlength="64" placeholder="unver&auml;ndert"></label>
-<label>Baudrate <input name="baud" id="baud" type="number" min="300" max="115200"></label>
-<label>Web-Passwort (Benutzer admin) <input name="webpass" type="password" maxlength="64" placeholder="unver&auml;ndert"></label>
-<label><input type="checkbox" name="nowebpass" value="1"> Web-Passwort entfernen</label>
-<button>Speichern und neu starten</button></fieldset></form>
-<form method="post" action="/update" enctype="multipart/form-data"><fieldset><legend>Firmware-Update</legend>
-<input type="file" name="firmware" accept=".bin" required> <button>Hochladen</button></fieldset></form>
-<script>
-const $=id=>document.getElementById(id);
-let pos=0,text='',filled=false;
-async function post(url){await fetch(url,{method:'POST'});}
-$('pause').onclick=()=>post('/pause');
-$('full').onclick=()=>post('/full');
-$('clear').onclick=async()=>{await post('/clear');text='';$('log').textContent='';};
-async function poll(){
-  try{
-    const s=await(await fetch('/status')).json();
-    $('ver').textContent=s.version;
-    $('status').textContent=s.net+' | '+s.bytes+' Bytes, '+s.frames+' gültige Rahmen | Puffer '+s.used+'%'+(s.paused?' | PAUSE':'');
-    $('pause').textContent=s.paused?'Fortsetzen':'Pause';
-    $('full').textContent=s.stop?'Voll: anhalten':'Voll: Altes überschreiben';
-    if(!filled){$('ssid').value=s.ssid;$('baud').value=s.baud;filled=true;}
-    const r=await fetch('/log?from='+pos);
-    const chunk=await r.text();
-    pos=r.headers.get('X-Next')||pos;
-    if(chunk){
-      const box=$('log'),bottom=box.scrollTop+box.clientHeight>=box.scrollHeight-30;
-      text=(text+chunk).slice(-100000);
-      box.textContent=text;
-      if(bottom)box.scrollTop=box.scrollHeight;
-    }
-  }catch(e){$('status').textContent='keine Verbindung';}
-  setTimeout(poll,1000);
-}
-poll();
-</script></body></html>
-)HTML";
+static const char CSS[] PROGMEM =
+  "body{background:#f8f9fa;color:#212529;font:16px/1.5 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;margin:0}"
+  ".wrap{max-width:600px;margin:0 auto;padding:0 12px 24px}.wrap.wide{max-width:1000px}"
+  "nav{background:#007bff;border-radius:.25rem;margin:16px 0;padding:6px 12px;display:flex;flex-wrap:wrap;align-items:center}"
+  "nav h1{color:#fff;font-size:1.25rem;font-weight:700;margin:0 14px 0 0}"
+  "nav a{color:rgba(255,255,255,.7);text-decoration:none;padding:.5rem .6rem}"
+  "nav a.on,nav a:hover{color:#fff}"
+  ".card{background:#fff;border:1px solid rgba(0,0,0,.125);border-radius:.25rem;margin-bottom:16px}"
+  ".card h6{margin:0;background:#6c757d;color:#fff;padding:.7rem 1.25rem;font-size:1rem;font-weight:500;border-radius:.2rem .2rem 0 0}"
+  ".card .b{padding:1.25rem 1.25rem .25rem}"
+  ".row{display:flex;flex-wrap:wrap;align-items:center;margin-bottom:1rem}"
+  ".row>label{flex:0 0 33%;padding-right:12px;box-sizing:border-box}"
+  ".row .v{flex:1 1 0;min-width:0}"
+  "input,select{width:100%;box-sizing:border-box;height:calc(1.5em + .75rem + 2px);padding:.375rem .75rem;font:inherit;"
+  "border:1px solid #ced4da;border-radius:.25rem;background:#fff}"
+  "input:disabled{background:#e9ecef}input[type=checkbox]{width:auto;height:auto;margin-right:.5rem}"
+  ".btn{display:inline-block;padding:.375rem .75rem;font:inherit;color:#fff;background:#007bff;border:1px solid #007bff;"
+  "border-radius:.25rem;cursor:pointer;margin:0 .5rem 1rem 0;text-decoration:none}"
+  ".btn.g{background:#6c757d;border-color:#6c757d}.btn.x{background:#dc3545;border-color:#dc3545}"
+  ".btn.w{display:block;width:100%;margin-right:0}.btn:disabled{opacity:.6}"
+  ".alert{padding:.75rem 1.25rem;border-radius:.25rem;margin-bottom:1rem}"
+  ".ok{background:#d4edda;color:#155724}.er{background:#f8d7da;color:#721c24}.wa{background:#fff3cd;color:#856404}"
+  ".bar{position:relative;height:calc(1.5em + .75rem + 2px);background:#e9ecef;border:1px solid #ced4da;border-radius:.25rem;overflow:hidden}"
+  ".bar i{display:block;height:100%;background:#007bff}"
+  ".bar span{position:absolute;left:0;right:0;top:0;line-height:calc(1.5em + .75rem);text-align:center}"
+  "pre{background:#111;color:#ddd;padding:.5rem;height:60vh;overflow:auto;font-size:.8rem;margin:0 0 1rem}"
+  "small{color:#6c757d}"
+  "@media(max-width:576px){.row>label{flex:0 0 100%;margin-bottom:.3rem}.row .v{flex:0 0 100%}}";
 
+// ---------------------------------------------------------------- Bausteine
+static String esc(const String &s) {
+  String o;
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '&') o += "&amp;";
+    else if (c == '<') o += "&lt;";
+    else if (c == '>') o += "&gt;";
+    else if (c == '"') o += "&quot;";
+    else o += c;
+  }
+  return o;
+}
+
+static void navLink(String &p, const char *href, const char *text, const char *current) {
+  p += String("<a href=\"") + href + "\"" + (strcmp(href, current) == 0 ? " class=\"on\"" : "") + ">" + text + "</a>";
+}
+
+static void head(String &p, const char *tab) {
+  p += "<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\">"
+       "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+       "<title>SMA-ESP</title><link rel=\"stylesheet\" href=\"/s.css?v=" FW_VERSION "\"></head><body>";
+  p += strcmp(tab, "/log") == 0 ? "<div class=\"wrap wide\">" : "<div class=\"wrap\">";
+  p += "<nav><h1>SMA-ESP</h1>";
+  navLink(p, "/", "Status", tab);
+  navLink(p, "/settings", "Einstellungen", tab);
+  navLink(p, "/firmware", "Firmware", tab);
+  navLink(p, "/log", "Bus-Log", tab);
+  p += "</nav>";
+}
+
+static void sendPage(String &p) {
+  p += "</div></body></html>";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "text/html; charset=utf-8", p);
+}
+
+static void cardOpen(String &p, const char *title) {
+  p += String("<div class=\"card\"><h6>") + title + "</h6><div class=\"b\">";
+}
+static void cardClose(String &p) { p += "</div></div>"; }
+static void rowOpen(String &p, const char *label) {
+  p += String("<div class=\"row\"><label>") + label + "</label><div class=\"v\">";
+}
+static void rowClose(String &p) { p += "</div></div>"; }
+
+static void rowRO(String &p, const char *label, const String &value, const char *id = "") {
+  rowOpen(p, label);
+  p += String("<input disabled id=\"") + id + "\" value=\"" + esc(value) + "\">";
+  rowClose(p);
+}
+
+// Nach einem Neustart warten, bis das Geraet wieder antwortet
+static void messagePage(const char *tab, const char *kind, const char *text) {
+  String p;
+  head(p, tab);
+  p += String("<div class=\"alert ") + kind + "\">" + text + "</div>";
+  p += "<script>setTimeout(function w(){fetch('/',{cache:'no-store'}).then(function(){location.href='/'})"
+       ".catch(function(){setTimeout(w,2000)})},6000)</script>";
+  sendPage(p);
+}
+
+// ---------------------------------------------------------------- Zugriff
 static bool authorized() {
   if (!config.webPass.length() || server.authenticate("admin", config.webPass.c_str())) return true;
   server.requestAuthentication();
@@ -80,6 +121,15 @@ static bool allowPost() {
   return false;
 }
 
+// ---------------------------------------------------------------- Status
+static String uptime() {
+  uint32_t s = millis() / 1000;
+  char b[32];
+  snprintf(b, sizeof(b), "%lud %luh %lum %lus", (unsigned long)(s / 86400),
+           (unsigned long)(s / 3600 % 24), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
+  return b;
+}
+
 static String jsonString(const String &in) {
   String out = "\"";
   for (size_t i = 0; i < in.length(); i++) {
@@ -90,19 +140,283 @@ static String jsonString(const String &in) {
   return out + "\"";
 }
 
-static void handleStatus() {
+static void handleStatusJson() {
   if (!authorized()) return;
-  String json = "{\"version\":\"" FW_VERSION "\",\"net\":" + jsonString(networkStatus());
-  json += ",\"ssid\":" + jsonString(config.ssid);
-  json += ",\"baud\":" + String(config.baud);
-  json += ",\"bytes\":" + String(rawBytes) + ",\"frames\":" + String(frames);
+  bool sta = WiFi.status() == WL_CONNECTED;
+  int rssi = sta ? WiFi.RSSI() : 0;
+  String json = "{\"up\":" + jsonString(uptime());
+  json += ",\"heap\":" + jsonString(String(ESP.getFreeHeap()) + " B");
+  json += ",\"net\":" + jsonString(networkStatus());
+  json += ",\"wifi\":" + jsonString(sta ? WiFi.SSID() : String("nicht verbunden"));
+  json += ",\"sig\":" + String(sta ? constrain(2 * (rssi + 100), 0, 100) : 0);
+  json += ",\"sigt\":" + jsonString(sta ? String(rssi) + " dBm" : String("-"));
+  json += ",\"bytes\":" + jsonString(String(rawBytes));
+  json += ",\"frames\":" + jsonString(String(frames));
   json += ",\"used\":" + String((unsigned)(logBuffer.used() * 100 / 65536));
   json += String(",\"paused\":") + (capturePaused ? "true" : "false");
   json += String(",\"stop\":") + (logBuffer.stopWhenFull ? "true" : "false") + "}";
+  server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
 
-static void handleLog() {
+static void handleStatusPage() {
+  if (!authorized()) return;
+  if (networkApActive() && !config.ssid.length()) {  // Ersteinrichtung
+    server.sendHeader("Location", "/settings");
+    server.send(302, "text/plain", "");
+    return;
+  }
+  String p;
+  head(p, "/");
+  cardOpen(p, "Ger&auml;t");
+  rowRO(p, "Version", FW_VERSION);
+  rowRO(p, "Uptime", "", "up");
+  rowRO(p, "Freier Speicher", "", "heap");
+  cardClose(p);
+  cardOpen(p, "Netzwerk");
+  rowRO(p, "Verbindung", "", "net");
+  rowRO(p, "WLAN", "", "wifi");
+  rowOpen(p, "Signal");
+  p += "<div class=\"bar\"><i id=\"sig_i\" style=\"width:0\"></i><span id=\"sig_t\">-</span></div>";
+  rowClose(p);
+  cardClose(p);
+  cardOpen(p, "RS485-Bus");
+  rowRO(p, "Baudrate", String(config.baud) + " 8N1");
+  rowRO(p, "Pins", "RX GPIO" + String(RS485_RX_PIN) + ", DE GPIO" + String(RS485_DE_PIN));
+  rowRO(p, "Empfangene Bytes", "", "bytes");
+  rowRO(p, "G&uuml;ltige Rahmen", "", "frames");
+  cardClose(p);
+  p += "<script>function upd(){fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()})"
+       ".then(function(d){for(var k in d){var e=document.getElementById(k);if(e)e.value=d[k]}"
+       "document.getElementById('sig_i').style.width=d.sig+'%';document.getElementById('sig_t').textContent=d.sigt})"
+       ".catch(function(){}).then(function(){setTimeout(upd,2000)})}upd();</script>";
+  sendPage(p);
+}
+
+// ---------------------------------------------------------------- Einstellungen
+static const char SCAN_JS[] PROGMEM = R"JS(<script>
+var sb=document.getElementById('scan'),nets=document.getElementById('nets');
+sb.onclick=function(){
+  sb.disabled=true;sb.textContent='Suche …';
+  var tries=0;
+  function done(){sb.disabled=false;sb.textContent='Netze suchen';}
+  function ask(start){
+    fetch('/scan'+(start?'?start=1':''),{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+      if(d.state=='running'&&++tries<20){setTimeout(ask,1000);return}
+      done();
+      nets.innerHTML='';
+      var first=document.createElement('option');
+      first.value='';
+      first.textContent=d.state=='done'?d.nets.length+' Netze gefunden, bitte wählen':'Suche fehlgeschlagen';
+      nets.appendChild(first);
+      (d.nets||[]).forEach(function(n){
+        var o=document.createElement('option');
+        o.value=n.ssid;
+        o.textContent=n.ssid+' ('+n.rssi+' dBm'+(n.open?', offen':'')+')';
+        nets.appendChild(o);
+      });
+      nets.style.display='block';
+    }).catch(done);
+  }
+  ask(true);
+};
+nets.onchange=function(){if(nets.value){document.getElementById('ssid').value=nets.value;document.getElementById('wifipass').focus()}};
+</script>)JS";
+
+static void handleScan() {
+  if (!authorized()) return;
+  if (server.hasArg("start")) {
+    WiFi.scanDelete();
+    WiFi.scanNetworks(true);
+    server.send(200, "application/json", "{\"state\":\"running\"}");
+    return;
+  }
+  int n = WiFi.scanComplete();
+  if (n < 0) {
+    server.send(200, "application/json",
+                n == WIFI_SCAN_RUNNING ? "{\"state\":\"running\"}" : "{\"state\":\"failed\"}");
+    return;
+  }
+  // Ergebnisse sind nach Signalstaerke sortiert, je Name nur den ersten zeigen
+  String json = "{\"state\":\"done\",\"nets\":[";
+  bool first = true;
+  for (int i = 0; i < n; i++) {
+    String ssid = WiFi.SSID(i);
+    bool seen = !ssid.length();
+    for (int j = 0; j < i && !seen; j++) seen = WiFi.SSID(j) == ssid;
+    if (seen) continue;
+    if (!first) json += ',';
+    first = false;
+    json += "{\"ssid\":" + jsonString(ssid) + ",\"rssi\":" + String(WiFi.RSSI(i)) +
+            ",\"open\":" + (WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false") + "}";
+  }
+  server.send(200, "application/json", json + "]}");
+}
+
+static void handleSettings() {
+  if (!authorized()) return;
+  String p;
+  head(p, "/settings");
+  p += "<form method=\"post\" action=\"/save\">";
+  cardOpen(p, "WLAN");
+  rowOpen(p, "SSID");
+  p += "<input name=\"ssid\" id=\"ssid\" maxlength=\"32\" value=\"" + esc(config.ssid) + "\">";
+  rowClose(p);
+  rowOpen(p, "");
+  p += "<button type=\"button\" class=\"btn g\" id=\"scan\" style=\"margin:0\">Netze suchen</button>";
+  rowClose(p);
+  rowOpen(p, "");
+  p += "<select id=\"nets\" style=\"display:none\"></select>";
+  rowClose(p);
+  rowOpen(p, "Passwort");
+  p += String("<input name=\"wifipass\" id=\"wifipass\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\"") +
+       (config.wifiPass.length() ? " placeholder=\"(unver&auml;ndert)\">" : ">");
+  rowClose(p);
+  cardClose(p);
+  cardOpen(p, "RS485-Bus");
+  rowOpen(p, "Baudrate");
+  p += "<input name=\"baud\" type=\"number\" min=\"300\" max=\"115200\" value=\"" + String(config.baud) + "\">";
+  rowClose(p);
+  cardClose(p);
+  cardOpen(p, "Sicherheit");
+  rowOpen(p, "Web-Passwort");
+  p += String("<input name=\"webpass\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\" placeholder=\"") +
+       (config.webPass.length() ? "(unver&auml;ndert)\">" : "kein Login\">");
+  rowClose(p);
+  rowOpen(p, "");
+  p += "<label><input type=\"checkbox\" name=\"nowebpass\" value=\"1\">Web-Passwort entfernen</label>";
+  rowClose(p);
+  p += "<p><small>Optional, Benutzername <b>admin</b>.</small></p>";
+  cardClose(p);
+  p += "<button class=\"btn w\">Speichern &amp; Neustart</button></form>";
+  cardOpen(p, "Wartung");
+  p += "<form method=\"post\" action=\"/reboot\" style=\"display:inline\"><button class=\"btn g\">Neu starten</button></form>"
+       "<form method=\"post\" action=\"/reset\" style=\"display:inline\" onsubmit=\"return confirm('Alle Einstellungen zur&uuml;cksetzen?')\">"
+       "<button class=\"btn x\">Werkseinstellungen</button></form>";
+  cardClose(p);
+  p += FPSTR(SCAN_JS);
+  sendPage(p);
+}
+
+static void handleSave() {
+  if (!allowPost()) return;
+  String ssid = server.arg("ssid");
+  // neues WLAN: altes Passwort nicht weiterverwenden
+  if (server.arg("wifipass").length() || ssid != config.ssid) config.wifiPass = server.arg("wifipass");
+  config.ssid = ssid;
+  long baud = server.arg("baud").toInt();
+  if (baud >= 300 && baud <= 115200) config.baud = baud;
+  if (server.arg("nowebpass") == "1") config.webPass = "";
+  else if (server.arg("webpass").length()) config.webPass = server.arg("webpass");
+  saveConfig();
+  messagePage("/settings", "ok", "Gespeichert, Neustart &hellip; (Klappt das WLAN nicht, erscheint wieder der Access Point.)");
+  restartAt = millis() + 1500;
+}
+
+// ---------------------------------------------------------------- Firmware
+static void handleFirmware() {
+  if (!authorized()) return;
+  String p;
+  head(p, "/firmware");
+  cardOpen(p, "Firmware");
+  rowRO(p, "Installierte Version", FW_VERSION);
+  rowRO(p, "Build", String(__DATE__) + " " + __TIME__);
+  rowOpen(p, "Update-Datei");
+  p += "<input type=\"file\" id=\"f\" accept=\".bin\">";
+  rowClose(p);
+  p += "<div id=\"pb\" class=\"bar\" style=\"display:none;margin-bottom:1rem\"><i id=\"pi\" style=\"width:0\"></i><span id=\"pt\"></span></div>"
+       "<div id=\"msg\"></div><button class=\"btn w\" id=\"go\">Hochladen &amp; Flashen</button>";
+  cardClose(p);
+  p += R"JS(<script>
+var $=function(i){return document.getElementById(i)};
+function show(k,t){$('msg').innerHTML='<div class="alert '+k+'">'+t+'</div>'}
+function fail(t){$('go').disabled=false;show('er',t)}
+$('go').onclick=function(){
+  if(!$('f').files.length)return;
+  var x=new XMLHttpRequest(),d=new FormData();
+  d.append('firmware',$('f').files[0]);
+  $('go').disabled=true;$('pb').style.display='block';$('msg').innerHTML='';
+  x.upload.onprogress=function(e){if(e.lengthComputable){var q=Math.round(e.loaded*100/e.total);$('pi').style.width=q+'%';$('pt').textContent=q+'%'}};
+  x.onload=function(){
+    if(x.status!=200){fail('Update fehlgeschlagen.');return}
+    show('ok','Update erfolgreich, Neustart …');
+    setTimeout(function w(){fetch('/',{cache:'no-store'}).then(function(){location.href='/'}).catch(function(){setTimeout(w,2000)})},6000);
+  };
+  x.onerror=function(){fail('Verbindungsfehler.')};
+  x.open('POST','/update');x.send(d);
+};
+</script>)JS";
+  sendPage(p);
+}
+
+static void handleUpload() {
+  HTTPUpload &upload = server.upload();
+  if (upload.status == UPLOAD_FILE_START) {
+    updateAllowed = (!config.webPass.length() ||
+                     server.authenticate("admin", config.webPass.c_str())) && sameOrigin();
+    if (updateAllowed) Update.begin(UPDATE_SIZE_UNKNOWN);
+  } else if (!updateAllowed) {
+    return;
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    Update.write(upload.buf, upload.currentSize);
+  } else if (upload.status == UPLOAD_FILE_END) {
+    Update.end(true);
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+  }
+}
+
+static void handleUpdateDone() {
+  if (!allowPost()) return;
+  bool ok = updateAllowed && !Update.hasError() && Update.isFinished();
+  updateAllowed = false;
+  server.send(ok ? 200 : 500, "text/plain", ok ? "OK" : "Update fehlgeschlagen");
+  if (ok) restartAt = millis() + 1500;
+}
+
+// ---------------------------------------------------------------- Bus-Log
+static const char LOG_JS[] PROGMEM = R"JS(<script>
+var $=function(i){return document.getElementById(i)};
+var pos=0,text='';
+function post(u){return fetch(u,{method:'POST'})}
+$('pause').onclick=function(){post('/pause')};
+$('full').onclick=function(){post('/full')};
+$('clear').onclick=function(){post('/clear').then(function(){text='';$('out').textContent=''})};
+function poll(){
+  fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
+    $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Rahmen, Puffer '+s.used+' %'+(s.paused?', PAUSE':'');
+    $('pause').textContent=s.paused?'Fortsetzen':'Pause';
+    $('full').textContent=s.stop?'Voll: anhalten':'Voll: überschreiben';
+    return fetch('/log/data?from='+pos,{cache:'no-store'});
+  }).then(function(r){
+    var next=r.headers.get('X-Next');
+    return r.text().then(function(t){
+      if(next)pos=next;
+      if(!t)return;
+      var o=$('out'),end=o.scrollTop+o.clientHeight>=o.scrollHeight-30;
+      text=(text+t).slice(-100000);
+      o.textContent=text;
+      if(end)o.scrollTop=o.scrollHeight;
+    });
+  }).catch(function(){}).then(function(){setTimeout(poll,1000)});
+}
+poll();
+</script>)JS";
+
+static void handleLogPage() {
+  if (!authorized()) return;
+  String p;
+  head(p, "/log");
+  cardOpen(p, "Bus-Log");
+  p += "<p><button class=\"btn g\" id=\"pause\">Pause</button><button class=\"btn g\" id=\"full\">Voll</button>"
+       "<button class=\"btn g\" id=\"clear\">Leeren</button><a class=\"btn\" href=\"/log/download\">Herunterladen</a></p>"
+       "<pre id=\"out\"></pre><p><small id=\"info\"></small></p>";
+  cardClose(p);
+  p += FPSTR(LOG_JS);
+  sendPage(p);
+}
+
+static void handleLogData() {
   if (!authorized()) return;
   static SnifferLog::Entry e;
   uint32_t pos = strtoul(server.arg("from").c_str(), nullptr, 10);
@@ -132,73 +446,51 @@ static void handleDownload() {
   server.sendContent("");
 }
 
-static void handleConfig() {
-  if (!allowPost()) return;
-  String ssid = server.arg("ssid");
-  // neues WLAN: altes Passwort nicht weiterverwenden
-  if (server.arg("wifipass").length() || ssid != config.ssid) config.wifiPass = server.arg("wifipass");
-  config.ssid = ssid;
-  long baud = server.arg("baud").toInt();
-  if (baud >= 300 && baud <= 115200) config.baud = baud;
-  if (server.arg("nowebpass") == "1") config.webPass = "";
-  else if (server.arg("webpass").length()) config.webPass = server.arg("webpass");
-  saveConfig();
-  server.send(200, "text/plain; charset=utf-8", "Gespeichert, Neustart ...");
-  restartAt = millis() + 1000;
-}
-
-static void handleUpload() {
-  HTTPUpload &upload = server.upload();
-  if (upload.status == UPLOAD_FILE_START) {
-    updateAllowed = (!config.webPass.length() ||
-                     server.authenticate("admin", config.webPass.c_str())) && sameOrigin();
-    if (updateAllowed) Update.begin(UPDATE_SIZE_UNKNOWN);
-  } else if (!updateAllowed) {
-    return;
-  } else if (upload.status == UPLOAD_FILE_WRITE) {
-    Update.write(upload.buf, upload.currentSize);
-  } else if (upload.status == UPLOAD_FILE_END) {
-    Update.end(true);
-  } else if (upload.status == UPLOAD_FILE_ABORTED) {
-    Update.abort();
-  }
-}
-
-static void handleUpdateDone() {
-  if (!allowPost()) return;
-  bool ok = updateAllowed && !Update.hasError() && Update.isFinished();
-  updateAllowed = false;
-  server.send(ok ? 200 : 500, "text/plain; charset=utf-8",
-              ok ? "Update ok, Neustart ..." : "Update fehlgeschlagen");
-  if (ok) restartAt = millis() + 1000;
+// ----------------------------------------------------------------
+static void action(const char *path, void (*run)()) {
+  server.on(path, HTTP_POST, [run] {
+    if (!allowPost()) return;
+    run();
+    server.send(204);
+  });
 }
 
 void webBegin() {
   static const char *headers[] = {"Origin"};
   server.collectHeaders(headers, 1);
-  server.on("/", HTTP_GET, [] {
-    if (authorized()) server.send_P(200, "text/html; charset=utf-8", PAGE);
-  });
-  server.on("/status", HTTP_GET, handleStatus);
-  server.on("/log", HTTP_GET, handleLog);
-  server.on("/download", HTTP_GET, handleDownload);
-  server.on("/config", HTTP_POST, handleConfig);
-  server.on("/pause", HTTP_POST, [] {
+  server.on("/", HTTP_GET, handleStatusPage);
+  server.on("/s.css", HTTP_GET, [] { server.send_P(200, "text/css", CSS); });
+  server.on("/status.json", HTTP_GET, handleStatusJson);
+  server.on("/settings", HTTP_GET, handleSettings);
+  server.on("/scan", HTTP_GET, handleScan);
+  server.on("/save", HTTP_POST, handleSave);
+  server.on("/reboot", HTTP_POST, [] {
     if (!allowPost()) return;
-    capturePaused = !capturePaused;
-    server.send(204);
+    messagePage("/settings", "ok", "Neustart &hellip;");
+    restartAt = millis() + 1500;
   });
-  server.on("/full", HTTP_POST, [] {
+  server.on("/reset", HTTP_POST, [] {
     if (!allowPost()) return;
-    logBuffer.stopWhenFull = !logBuffer.stopWhenFull;
-    server.send(204);
+    resetConfig();
+    messagePage("/settings", "ok", "Einstellungen gel&ouml;scht, Neustart mit Access Point &hellip;");
+    restartAt = millis() + 1500;
   });
-  server.on("/clear", HTTP_POST, [] {
-    if (!allowPost()) return;
-    logBuffer.clear();
-    server.send(204);
-  });
+  server.on("/firmware", HTTP_GET, handleFirmware);
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpload);
+  server.on("/log", HTTP_GET, handleLogPage);
+  server.on("/log/data", HTTP_GET, handleLogData);
+  server.on("/log/download", HTTP_GET, handleDownload);
+  action("/pause", [] { capturePaused = !capturePaused; });
+  action("/full", [] { logBuffer.stopWhenFull = !logBuffer.stopWhenFull; });
+  action("/clear", [] { logBuffer.clear(); });
+  server.onNotFound([] {
+    if (networkApActive()) {  // Captive Portal
+      server.sendHeader("Location", "http://192.168.4.1/settings");
+      server.send(302, "text/plain", "");
+    } else {
+      server.send(404, "text/plain", "nicht gefunden");
+    }
+  });
   server.begin();
 }
 

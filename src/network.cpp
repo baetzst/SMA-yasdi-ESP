@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // WLAN (und beim WT32-ETH01 LAN). Ohne Verbindung wird ein eigener Access Point geoeffnet.
+#include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #ifdef USE_ETH
@@ -7,9 +8,8 @@
 #endif
 #include "state.h"
 
-// nicht 192.168.4.1 (ESP-Standard): kollidiert mit Heimnetzen in 192.168.4.x
-static const IPAddress AP_IP(192, 168, 71, 1);
-static const char *AP_PASSWORD = "smasniffer";
+static const IPAddress AP_IP(192, 168, 4, 1);
+static DNSServer dns;  // Captive Portal: alle Namen zeigen auf den ESP
 
 static bool apActive = false;
 static uint32_t offlineSince = 0;
@@ -45,9 +45,9 @@ static void startAp() {
   if (config.ssid.length()) WiFi.disconnect(false);
   WiFi.mode(config.ssid.length() ? WIFI_AP_STA : WIFI_AP);
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
-  apActive = WiFi.softAP(apName.c_str(), AP_PASSWORD);
-  Serial.printf("\nAccess Point %s, Passwort %s, http://%s\n", apName.c_str(), AP_PASSWORD,
-                AP_IP.toString().c_str());
+  apActive = WiFi.softAP(apName.c_str());  // offen, nur zum Einrichten
+  if (apActive) dns.start(53, "*", AP_IP);
+  Serial.printf("\nAccess Point %s (offen), http://%s\n", apName.c_str(), AP_IP.toString().c_str());
 }
 
 void networkBegin() {
@@ -75,6 +75,7 @@ void networkBegin() {
 }
 
 static void stopAp() {
+  dns.stop();
   WiFi.softAPdisconnect(true);
   apActive = false;
   WiFi.setAutoReconnect(true);
@@ -84,6 +85,7 @@ static void stopAp() {
 void networkLoop() {
   static uint32_t lastCheck = 0, lastRetry = 0;
   static bool mdnsStarted = false;
+  if (apActive) dns.processNextRequest();
   if (millis() - lastCheck < 1000) return;
   lastCheck = millis();
 
@@ -112,6 +114,8 @@ void networkLoop() {
     WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
   }
 }
+
+bool networkApActive() { return apActive; }
 
 String networkStatus() {
   if (ethUp()) return "LAN " + ethIp();

@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include "logbuf.h"
 
-#define FW_VERSION "0.1.0-beta4"
+#define FW_VERSION "0.1.0-beta5"
 
 struct Config {
   String ssid;
@@ -21,11 +21,13 @@ extern uint32_t rawBytes, frames;
 
 void loadConfig();
 void saveConfig();
+void resetConfig();
 // eine Log-Zeile als Text (mit Zeilenende) an out anhaengen
 void formatEntry(const SnifferLog::Entry &e, String &out);
 
 void networkBegin();
 void networkLoop();
 String networkStatus();
+bool networkApActive();
 void webBegin();
 void webLoop();
