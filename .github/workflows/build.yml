@@ -1,0 +1,20 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [esp32dev, esp32c3-supermini, wt32-eth01]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: g++ -Wall -Wextra -Iinclude test/test_smanet.cpp -o /tmp/t && /tmp/t
+      - run: pio run -e ${{ matrix.env }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sniffer-${{ matrix.env }}
+          path: .pio/build/${{ matrix.env }}/*.bin
