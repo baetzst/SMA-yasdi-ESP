@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
 // Empfangsseite von SMA-Net (HDLC/PPP-aehnlicher Rahmen um SMA-Data).
 // Ohne Arduino-Abhaengigkeiten, damit auf dem PC testbar.
 #pragma once

@@ -36,3 +36,8 @@ Kommt gar nichts: pruefen, ob am Modul RXD und TXD anders herum bezeichnet sind.
 ## Werkzeuge
 - `tools/parse_channels.py` liest die Kanallisten-Caches von YASDI
 - `docs/protokoll.md` Protokollnotizen
+
+## Lizenz
+LGPL 2.1 oder neuer, siehe [LICENSE](LICENSE), wie [YASDI](https://github.com/konstantinblaesi/yasdi)
+von SMA Solar Technology AG, dessen Quellen als Protokollreferenz dienen.
+Dies ist kein Projekt von SMA.

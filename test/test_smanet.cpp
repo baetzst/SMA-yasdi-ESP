@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
 // Host-Test: g++ -Iinclude test/test_smanet.cpp -o /tmp/t && /tmp/t
 #include <cassert>
 #include <cstdio>

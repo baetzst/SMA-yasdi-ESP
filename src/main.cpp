@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
 // RS485-Sniffer: hoert nur mit und gibt den Busverkehr als Hex aus.
 // Der Sendetreiber bleibt aus (DE/RE = LOW), ein TX-Pin wird nicht belegt.
 #include <Arduino.h>
