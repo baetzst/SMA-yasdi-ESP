@@ -23,6 +23,14 @@ static bool ethUp() {
 #endif
 }
 
+static bool ethCable() {
+#ifdef USE_ETH
+  return ETH.linkUp();
+#else
+  return false;
+#endif
+}
+
 static String ethIp() {
 #ifdef USE_ETH
   return ETH.localIP().toString();
@@ -32,6 +40,9 @@ static String ethIp() {
 }
 
 static void startAp() {
+  // Dauernde Verbindungsversuche wechseln den Funkkanal und stoeren den Access Point
+  WiFi.setAutoReconnect(false);
+  if (config.ssid.length()) WiFi.disconnect(false);
   WiFi.mode(config.ssid.length() ? WIFI_AP_STA : WIFI_AP);
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
   apActive = WiFi.softAP(apName.c_str(), AP_PASSWORD);
@@ -63,29 +74,43 @@ void networkBegin() {
   offlineSince = millis();
 }
 
+static void stopAp() {
+  WiFi.softAPdisconnect(true);
+  apActive = false;
+  WiFi.setAutoReconnect(true);
+}
+
+// AP immer dann, wenn kein WLAN verbunden ist und (beim WT32-ETH01) kein LAN-Kabel steckt
 void networkLoop() {
-  static uint32_t lastCheck = 0;
+  static uint32_t lastCheck = 0, lastRetry = 0;
   static bool mdnsStarted = false;
   if (millis() - lastCheck < 1000) return;
   lastCheck = millis();
 
-  bool online = WiFi.status() == WL_CONNECTED || ethUp();
-  if (online) {
+  bool wifiUp = WiFi.status() == WL_CONNECTED;
+  if (wifiUp || ethCable()) {
     offlineSince = millis();
-    if (apActive) {
-      WiFi.softAPdisconnect(true);
-      apActive = false;
-    }
-    if (!mdnsStarted && MDNS.begin("sma-esp")) {
+    if (apActive) stopAp();
+    if (!mdnsStarted && (wifiUp || ethUp()) && MDNS.begin("sma-esp")) {
       MDNS.addService("http", "tcp", 80);
       mdnsStarted = true;
       Serial.printf("\n%s\n", networkStatus().c_str());
     }
     return;
   }
-  // ohne WLAN-Daten kurz auf LAN warten, sonst 30 s auf die Verbindung
+  // ohne WLAN-Daten kurz auf den LAN-Link warten, sonst 30 s auf das WLAN
   uint32_t wait = config.ssid.length() ? 30000 : 5000;
-  if (!apActive && millis() - offlineSince > wait) startAp();
+  if (!apActive) {
+    if (millis() - offlineSince > wait) {
+      startAp();
+      lastRetry = millis();
+    }
+  } else if (config.ssid.length() && WiFi.softAPgetStationNum() == 0 &&
+             millis() - lastRetry > 60000) {
+    // solange niemand am AP haengt, ab und zu das WLAN erneut versuchen
+    lastRetry = millis();
+    WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
+  }
 }
 
 String networkStatus() {

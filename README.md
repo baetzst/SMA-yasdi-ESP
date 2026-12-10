@@ -13,7 +13,8 @@ Nur der **Bus-Sniffer**. Er sendet nichts und laeuft parallel zu yasdi2mqtt.
 Noch nicht auf Hardware getestet.
 
 ## Weboberflaeche
-Ohne WLAN-Daten oder ohne Verbindung oeffnet der ESP den Access Point `SMA-ESP-xxxx`
+Kommt keine WLAN-Verbindung zustande (beim WT32-ETH01: und steckt kein LAN-Kabel),
+oeffnet der ESP den Access Point `SMA-ESP-xxxx`
 (Passwort `smasniffer`), Oberflaeche unter http://192.168.71.1. Im Heimnetz ist er unter
 http://sma-esp.local oder seiner IP erreichbar. Der WT32-ETH01 nutzt auch LAN.
 
