@@ -16,6 +16,9 @@ Zwei Betriebsarten, umschaltbar in den Einstellungen:
   Kanallisten (einmal je Geraetetyp, bei 1200 Baud einige Minuten, danach aus dem Flash),
   fragt alle `Abfrage alle` Sekunden die Momentwerte ab und sendet sie per MQTT.
   **Es darf nur ein Master am Bus sein**, yasdi2mqtt muss gestoppt sein.
+  Passt die Laenge einer Antwort zweimal hintereinander nicht zur gespeicherten Kanalliste
+  (z. B. anderer Softwarestand bei gleichem Typnamen), wird die Liste verworfen und neu geladen.
+  Im Reiter Geraete geht das auch von Hand ("Kanallisten neu laden").
   Geraete, die nachts nicht antworten, gelten als offline und werden alle 2 Minuten
   erneut versucht, alle 30 Minuten wird neu gesucht.
 

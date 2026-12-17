@@ -11,6 +11,7 @@ struct DevType {
   std::vector<SpotChan> spots;
   bool ready = false;      // Kanalliste liegt vor
   uint32_t retryAt = 0;    // nach einem Fehler frueestens dann wieder laden
+  uint8_t mismatch = 0;    // Antworten, deren Laenge nicht zur Kanalliste passt (hintereinander)
 };
 
 struct Device {

@@ -10,6 +10,7 @@
 
 std::vector<Device> devices;
 static std::vector<DevType *> types;
+static std::vector<DevType *> reloadTypes;  // Typen, deren Liste in der Pause verworfen wird
 
 enum State {
   ST_OFF, ST_DISC, ST_COLLECT, ST_ADDR, ST_CINFO, ST_SYN, ST_SYNWAIT, ST_DATA, ST_PAUSE
@@ -159,6 +160,29 @@ static Device *cinfoDev = nullptr;  // Geraet, dessen Kanalliste gerade geladen 
 static std::vector<uint16_t> usedAddr;
 
 void masterRediscover() { discoverRequested = true; }
+static bool reloadRequested = false;
+void masterReloadLists() { reloadRequested = true; }
+
+// Kanalliste verwerfen (Datei loeschen), beim naechsten Durchgang wird sie neu geladen
+static void invalidateType(DevType *t) {
+  LittleFS.remove(typeFile(t->name));
+  t->ready = false;
+  t->spots.clear();
+  t->retryAt = 0;
+  t->mismatch = 0;
+  for (Device &d : devices)
+    if (d.dt == t) {
+      d.vals.clear();
+      d.pubValues = false;
+    }
+}
+
+static bool needChannelLists() {
+  uint32_t now = millis();
+  for (Device &d : devices)
+    if (d.dt && !d.dt->ready && (int32_t)(now - d.dt->retryAt) >= 0) return true;
+  return false;
+}
 
 static void startDiscovery() {
   found.clear();
@@ -243,12 +267,20 @@ static void parseData(Device &d) {
   if (r.size() < SPOT_HEADER || le16(r.data()) != 0x090F) return;
   std::vector<double> vals(t->spots.size());
   size_t pos = SPOT_HEADER;
-  for (size_t i = 0; i < t->spots.size(); i++) {
-    if (!spotValue(t->spots[i], r.data(), r.size(), pos, vals[i])) {
-      logMessage(String("Master: Antwort von ") + d.type + " ist zu kurz (" + r.size() + " Byte)");
-      return;
+  bool ok = true;
+  for (size_t i = 0; i < t->spots.size() && ok; i++) ok = spotValue(t->spots[i], r.data(), r.size(), pos, vals[i]);
+  // Passt die Laenge nicht genau zur Kanalliste, ist die gespeicherte Liste vermutlich falsch
+  // (anderer Stand der Geraetesoftware): nach zwei Antworten hintereinander neu laden.
+  if (!ok || pos != r.size()) {
+    logMessage(String("Master: Antwort von ") + d.type + " passt nicht zur Kanalliste (" + r.size() + " Byte, erwartet " +
+               (ok ? pos : 0) + ")");
+    if (++t->mismatch >= 2) {
+      logMessage(String("Master: Kanalliste ") + t->name + " wird verworfen und neu geladen");
+      reloadTypes.push_back(t);
     }
+    return;
   }
+  t->mismatch = 0;
   d.vals.swap(vals);
   d.lastOk = millis();
   d.fails = 0;
@@ -426,6 +458,16 @@ void masterLoop() {
       break;
     case ST_PAUSE:
       if ((int32_t)(now - pauseUntil) >= 0) {
+        if (reloadRequested) {
+          reloadRequested = false;
+          for (DevType *t : types) invalidateType(t);
+        }
+        for (DevType *t : reloadTypes) invalidateType(t);
+        reloadTypes.clear();
+        if (needChannelLists()) {
+          setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");
+          break;
+        }
         if (discoverRequested || now - lastDiscovery > DISCOVERY_EVERY_MS) {
           discoverRequested = false;
           startDiscovery();

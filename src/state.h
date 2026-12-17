@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include "logbuf.h"
 
-#define FW_VERSION "0.2.0-beta1"
+#define FW_VERSION "0.2.0-beta2"
 
 struct Config {
   String ssid;
@@ -46,6 +46,7 @@ void masterBegin();
 void masterLoop();
 void masterOnFrame(const uint8_t *frame, size_t len);  // gueltiger Rahmen, ab FF 03, ohne FCS
 void masterRediscover();
+void masterReloadLists();  // alle Kanallisten verwerfen und neu vom Geraet laden
 String masterState();
 String devicesJson();
 void mqttBegin();

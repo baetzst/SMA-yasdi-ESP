@@ -214,7 +214,9 @@ static void handleDevices() {
     return;
   }
   p += "<div class=\"alert ok\" id=\"st\">&hellip;</div><div id=\"devs\"></div>"
-       "<form method=\"post\" action=\"/rediscover\"><button class=\"btn g\">Ger&auml;te neu suchen</button></form>";
+       "<form method=\"post\" action=\"/rediscover\" style=\"display:inline\"><button class=\"btn g\">Ger&auml;te neu suchen</button></form>"
+       "<form method=\"post\" action=\"/reloadlists\" style=\"display:inline\" onsubmit=\"return confirm('Kanallisten neu vom Ger&auml;t laden? Das dauert einige Minuten, in der Zeit gibt es keine Werte.')\">"
+       "<button class=\"btn g\">Kanallisten neu laden</button></form>";
   p += "<script>function esc(t){return String(t).replace(/[&<>\"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]})}"
        "function upd(){Promise.all([fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}),"
        "fetch('/devices.json',{cache:'no-store'}).then(function(r){return r.json()})]).then(function(a){"
@@ -596,6 +598,12 @@ void webBegin() {
   server.on("/rediscover", HTTP_POST, [] {
     if (!allowPost()) return;
     masterRediscover();
+    server.sendHeader("Location", "/devices");
+    server.send(303, "text/plain", "");
+  });
+  server.on("/reloadlists", HTTP_POST, [] {
+    if (!allowPost()) return;
+    masterReloadLists();
     server.sendHeader("Location", "/devices");
     server.send(303, "text/plain", "");
   });
