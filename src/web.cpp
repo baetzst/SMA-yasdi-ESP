@@ -25,7 +25,7 @@ static const char CSS[] PROGMEM =
   ".row .v{flex:1 1 0;min-width:0}"
   "input,select{width:100%;box-sizing:border-box;height:calc(1.5em + .75rem + 2px);padding:.375rem .75rem;font:inherit;"
   "border:1px solid #ced4da;border-radius:.25rem;background:#fff}"
-  "input:disabled{background:#e9ecef}input[type=checkbox]{width:auto;height:auto;margin-right:.5rem}"
+  "input:disabled{background:#e9ecef}input[type=checkbox],input[type=radio]{width:auto;height:auto;margin-right:.5rem}"
   ".btn{display:inline-block;padding:.375rem .75rem;font:inherit;color:#fff;background:#007bff;border:1px solid #007bff;"
   "border-radius:.25rem;cursor:pointer;margin:0 .5rem 1rem 0;text-decoration:none}"
   ".btn.g{background:#6c757d;border-color:#6c757d}.btn.x{background:#dc3545;border-color:#dc3545}"
@@ -380,13 +380,14 @@ var $=function(i){return document.getElementById(i)};
 var pos=0,text='';
 function post(u){return fetch(u,{method:'POST'})}
 $('pause').onclick=function(){post('/pause')};
-$('full').onclick=function(){post('/full')};
+$('full0').onclick=function(){post('/full?stop=0')};
+$('full1').onclick=function(){post('/full?stop=1')};
 $('clear').onclick=function(){post('/clear').then(function(){text='';$('out').textContent=''})};
 function poll(){
   fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
     $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Rahmen, Puffer '+s.used+' %'+(s.paused?', PAUSE':'');
     $('pause').textContent=s.paused?'Fortsetzen':'Pause';
-    $('full').textContent=s.stop?'Aufzeichnung läuft bis voll (Klick: Altes überschreiben)':'Altes wird überschrieben (Klick: bei voll anhalten)';
+    $('full1').checked=s.stop;$('full0').checked=!s.stop;
     return fetch('/log/data?from='+pos,{cache:'no-store'});
   }).then(function(r){
     var next=r.headers.get('X-Next');
@@ -408,8 +409,11 @@ static void handleLogPage() {
   String p;
   head(p, "/log");
   cardOpen(p, "Bus-Log");
-  p += "<p><button class=\"btn g\" id=\"pause\">Pause</button><button class=\"btn g\" id=\"full\">...</button>"
+  p += "<p><button class=\"btn g\" id=\"pause\">Pause</button>"
        "<button class=\"btn g\" id=\"clear\">Leeren</button><a class=\"btn\" href=\"/log/download\">Herunterladen</a></p>"
+       "<p><b>Wenn Speicher voll</b><br>"
+       "<label><input type=\"radio\" name=\"full\" value=\"0\" id=\"full0\">&Uuml;berschreiben (&auml;lteste Eintr&auml;ge fallen weg)</label><br>"
+       "<label><input type=\"radio\" name=\"full\" value=\"1\" id=\"full1\">Anhalten (Anfang bleibt erhalten)</label></p>"
        "<pre id=\"out\"></pre><p><small id=\"info\"></small></p>";
   cardClose(p);
   p += FPSTR(LOG_JS);
@@ -481,7 +485,7 @@ void webBegin() {
   server.on("/log/data", HTTP_GET, handleLogData);
   server.on("/log/download", HTTP_GET, handleDownload);
   action("/pause", [] { capturePaused = !capturePaused; });
-  action("/full", [] { logBuffer.stopWhenFull = !logBuffer.stopWhenFull; });
+  action("/full", [] { logBuffer.stopWhenFull = server.arg("stop") == "1"; });
   action("/clear", [] { logBuffer.clear(); });
   server.onNotFound([] {
     if (networkApActive()) {  // Captive Portal
