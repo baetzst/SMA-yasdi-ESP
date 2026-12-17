@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// SMA-Kanallisten (Antwort auf GET_CINFO) lesen und Momentanwerte (GET_DATA) auswerten.
+// Ohne Arduino-Abhaengigkeiten, damit auf dem PC testbar. Quelle: eigene Mitschnitte und
+// Beschreibung des Formats, kein Code aus YASDI uebernommen.
+#pragma once
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <vector>
+
+// Kanaltyp (cType)
+enum : uint16_t {
+  CH_ANALOG = 0x0001, CH_DIGITAL = 0x0002, CH_COUNTER = 0x0004, CH_STATUS = 0x0008,
+  CH_PARA = 0x0400, CH_SPOT = 0x0800, CH_TEST = 0x2000
+};
+
+struct SpotChan {
+  char name[17];
+  char unit[9];
+  float gain;
+  float offset;
+  uint8_t form;     // 0 Byte, 1 Word, 2 Dword, 4 Float
+  uint8_t kind;     // CH_ANALOG, CH_COUNTER, CH_DIGITAL oder CH_STATUS
+  bool publish;     // Benutzerebene (wie yasdi2mqtt)
+};
+
+static inline void chanText(char *dst, const uint8_t *src, size_t n) {
+  size_t len = 0;
+  while (len < n && src[len]) len++;
+  while (len && src[len - 1] == ' ') len--;
+  memcpy(dst, src, len);
+  dst[len] = 0;
+}
+
+static inline uint16_t le16(const uint8_t *p) { return p[0] | (p[1] << 8); }
+
+static inline int spotWidth(uint8_t form) {
+  switch (form) {
+    case 0: return 1;
+    case 1: return 2;
+    case 2:
+    case 4: return 4;
+    default: return 0;
+  }
+}
+
+// Liest die Kanalliste (Rohdaten der GET_CINFO-Stuecke hintereinander) und liefert alle
+// Momentwert-Kanaele in Listenreihenfolge, nur diese stehen in der GET_DATA-Antwort.
+// Rueckgabe false: Liste kaputt oder Kanal mit Wertefeld (wird nicht unterstuetzt).
+static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotChan> &out) {
+  size_t i = 0;
+  out.clear();
+  while (i < len) {
+    if (i + 23 > len) return false;
+    uint16_t ctype = le16(d + i + 1), ntype = le16(d + i + 3), level = le16(d + i + 5);
+    SpotChan c;
+    memset(&c, 0, sizeof(c));
+    chanText(c.name, d + i + 7, 16);
+    i += 23;
+    c.gain = 1;
+    if (ctype & CH_ANALOG) {
+      if (i + 16 > len) return false;
+      chanText(c.unit, d + i, 8);
+      memcpy(&c.gain, d + i + 8, 4);
+      memcpy(&c.offset, d + i + 12, 4);
+      i += 16;
+      c.kind = CH_ANALOG;
+    } else if (ctype & CH_DIGITAL) {
+      i += 32;
+      c.kind = CH_DIGITAL;
+    } else if (ctype & CH_COUNTER) {
+      if (i + 12 > len) return false;
+      chanText(c.unit, d + i, 8);
+      memcpy(&c.gain, d + i + 8, 4);
+      i += 12;
+      c.kind = CH_COUNTER;
+    } else if (ctype & CH_STATUS) {
+      if (i + 2 > len) return false;
+      i += 2 + le16(d + i);
+      c.kind = CH_STATUS;
+    } else {
+      return false;
+    }
+    if (i > len) return false;
+    if ((ctype & CH_SPOT) && !(ctype & CH_TEST)) {
+      if (ntype & 0x08) return false;  // Wertefeld: Aufbau unbekannt, dann Offsets unsicher
+      c.form = ntype & 0x07;
+      if (!spotWidth(c.form)) return false;
+      c.publish = !(level & 0x00F0) || !strcmp(c.name, "E-Tag");
+      out.push_back(c);
+    }
+  }
+  return true;
+}
+
+// Kopf der Antwort auf GET_DATA mit Maske 090F: Maske(2) Index(1) Anzahl(2) Zeit(4) Zeitbasis(4)
+static const size_t SPOT_HEADER = 13;
+
+// Wert eines Kanals aus der Antwort lesen und skalieren (Roh * Faktor + Offset).
+// Rueckgabe false: Antwort zu kurz. pos wird weitergeschoben.
+static inline bool spotValue(const SpotChan &c, const uint8_t *d, size_t len, size_t &pos,
+                             double &value) {
+  int w = spotWidth(c.form);
+  if (pos + w > len) return false;
+  double raw;
+  if (c.form == 0) raw = d[pos];
+  else if (c.form == 1) raw = le16(d + pos);
+  else if (c.form == 2) raw = (uint32_t)le16(d + pos) | ((uint32_t)le16(d + pos + 2) << 16);
+  else {
+    float f;
+    memcpy(&f, d + pos, 4);
+    raw = f;
+  }
+  pos += w;
+  if (c.kind == CH_ANALOG) value = raw * c.gain + c.offset;
+  else if (c.kind == CH_COUNTER) value = raw * c.gain;
+  else value = raw;
+  return true;
+}
+
+// Einheit und Wert fuer MQTT vereinheitlichen. Ergebnis: Einheit, Faktor fuer den Wert und
+// Nachkommastellen. Home Assistant braucht die Einheiten in gaengiger Schreibweise, und der
+// Strom kommt je nach Typ in mA oder A.
+struct OutUnit {
+  const char *unit;
+  double scale;
+  const char *deviceClass;  // oder ""
+  const char *stateClass;   // oder ""
+};
+
+static inline OutUnit outUnit(const char *u) {
+  if (!strcmp(u, "mA")) return {"A", 0.001, "current", "measurement"};
+  if (!strcmp(u, "A")) return {"A", 1, "current", "measurement"};
+  if (!strcmp(u, "V")) return {"V", 1, "voltage", "measurement"};
+  if (!strcmp(u, "W")) return {"W", 1, "power", "measurement"};
+  if (!strcmp(u, "VA")) return {"VA", 1, "apparent_power", "measurement"};
+  if (!strcmp(u, "VAr")) return {"var", 1, "reactive_power", "measurement"};
+  if (!strcmp(u, "Hz")) return {"Hz", 1, "frequency", "measurement"};
+  if (!strcmp(u, "grdC")) return {"\xC2\xB0" "C", 1, "temperature", "measurement"};
+  if (!strcmp(u, "kWh")) return {"kWh", 1, "energy", "total_increasing"};
+  if (!strcmp(u, "Wh")) return {"Wh", 1, "energy", "total_increasing"};
+  if (!strcmp(u, "kW")) return {"kW", 1, "power", "measurement"};
+  if (!strcmp(u, "h")) return {"h", 1, "duration", "total_increasing"};
+  if (!strcmp(u, "Ohm")) return {"\xCE\xA9", 1, "", "measurement"};
+  if (!strcmp(u, "kOhm")) return {"k\xCE\xA9", 1, "", "measurement"};
+  if (!strcmp(u, "%")) return {"%", 1, "", "measurement"};
+  return {u, 1, "", ""};
+}
+
+// Nachkommastellen aus dem Faktor (0.001 -> 3), begrenzt auf 0..4
+static inline int decimalsFor(double gain) {
+  if (gain <= 0) return 0;
+  int d = (int)ceil(-log10(gain) - 1e-6);
+  return d < 0 ? 0 : (d > 4 ? 4 : d);
+}
+
+// "Tkk max" -> "Tkk_max" (Themen und IDs ohne Leerzeichen und Sonderzeichen)
+static inline void slugify(const char *in, char *out, size_t cap) {
+  size_t o = 0;
+  for (; *in && o + 1 < cap; in++) {
+    char c = *in;
+    bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '-' || c == '.';
+    out[o++] = ok ? c : '_';
+  }
+  out[o] = 0;
+}

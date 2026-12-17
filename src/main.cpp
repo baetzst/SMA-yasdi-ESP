@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// RS485-Sniffer: hoert nur mit, Ausgabe per USB und Weboberflaeche.
-// Der Sendetreiber bleibt aus (DE/RE = LOW), ein TX-Pin wird nicht belegt.
+// SMA-ESP: hoert am RS485-Bus mit (Sniffer) oder fragt als Master die Wechselrichter ab.
+// Im Sniffer-Betrieb bleibt der Sendetreiber aus und TX wird nicht belegt.
 #include <Arduino.h>
 #include <Preferences.h>
 #include "smanet.h"
@@ -10,6 +10,7 @@ Config config;
 SnifferLog logBuffer;
 bool capturePaused = false;
 uint32_t rawBytes = 0, frames = 0;
+uint32_t lastRxMs = 0;
 
 static SmaNetDecoder decoder;
 static uint8_t line[32];
@@ -23,7 +24,26 @@ void loadConfig() {
   config.wifiPass = prefs.getString("wifipass", "");
   config.webPass = prefs.getString("webpass", "");
   config.baud = prefs.getUInt("baud", 1200);
+  config.master = prefs.getBool("master", false);
+  config.rxPin = prefs.getInt("rx", RS485_RX_PIN);
+  config.txPin = prefs.getInt("tx", RS485_TX_PIN);
+  config.dePin = prefs.getInt("de", RS485_DE_PIN);
+  config.mqttHost = prefs.getString("mqhost", "");
+  config.mqttPort = prefs.getUShort("mqport", 1883);
+  config.mqttUser = prefs.getString("mquser", "");
+  config.mqttPass = prefs.getString("mqpass", "");
+  config.mqttPrefix = prefs.getString("mqpre", "sma");
+  config.discPrefix = prefs.getString("mqdisc", "homeassistant");
+  config.discovery = prefs.getBool("hadisc", true);
+  config.jsonTopic = prefs.getBool("json", false);
+  config.interval = prefs.getUInt("interval", 30);
   prefs.end();
+  // ungueltige Pins aus dem Speicher nie benutzen
+  if (validatePins(config.rxPin, config.txPin, config.dePin).length()) {
+    config.rxPin = RS485_RX_PIN;
+    config.txPin = RS485_TX_PIN;
+    config.dePin = RS485_DE_PIN;
+  }
 }
 
 void saveConfig() {
@@ -33,6 +53,19 @@ void saveConfig() {
   prefs.putString("wifipass", config.wifiPass);
   prefs.putString("webpass", config.webPass);
   prefs.putUInt("baud", config.baud);
+  prefs.putBool("master", config.master);
+  prefs.putInt("rx", config.rxPin);
+  prefs.putInt("tx", config.txPin);
+  prefs.putInt("de", config.dePin);
+  prefs.putString("mqhost", config.mqttHost);
+  prefs.putUShort("mqport", config.mqttPort);
+  prefs.putString("mquser", config.mqttUser);
+  prefs.putString("mqpass", config.mqttPass);
+  prefs.putString("mqpre", config.mqttPrefix);
+  prefs.putString("mqdisc", config.discPrefix);
+  prefs.putBool("hadisc", config.discovery);
+  prefs.putBool("json", config.jsonTopic);
+  prefs.putUInt("interval", config.interval);
   prefs.end();
 }
 
@@ -44,6 +77,50 @@ void resetConfig() {
 }
 
 static const char *cmdName(uint8_t cmd);
+
+// Pins pruefen, damit eine falsche Eingabe den ESP nicht unbrauchbar macht.
+// tx/de duerfen -1 sein (nicht benutzt), rx nicht.
+static bool pinExists(int pin) {
+#if CONFIG_IDF_TARGET_ESP32C3
+  return pin >= 0 && pin <= 21 && !(pin >= 12 && pin <= 17);  // 12..17: Flash
+#else
+  return pin >= 0 && pin <= 39 && !(pin >= 6 && pin <= 11);  // 6..11 Flash
+#endif
+}
+
+static bool pinReserved(int pin, String &why) {
+#if CONFIG_IDF_TARGET_ESP32C3
+  if (pin == 18 || pin == 19) { why = "USB"; return true; }
+#endif
+#ifdef USE_ETH
+  if (pin == 0 || pin == 16 || pin == 18 || pin == 19 || pin == 21 || pin == 22 || pin == 23 || pin == 25 ||
+      pin == 26 || pin == 27) {
+    why = "LAN";
+    return true;
+  }
+#endif
+  return false;
+}
+
+String validatePins(int rx, int tx, int de) {
+  String why;
+  if (!pinExists(rx) || pinReserved(rx, why)) return "RX-Pin " + String(rx) + " ist nicht verwendbar" + (why.length() ? " (" + why + ")" : "");
+  if (tx != -1) {
+    if (!pinExists(tx) || pinReserved(tx, why)) return "TX-Pin " + String(tx) + " ist nicht verwendbar" + (why.length() ? " (" + why + ")" : "");
+#if !CONFIG_IDF_TARGET_ESP32C3
+    if (tx >= 34) return "TX-Pin " + String(tx) + " ist nur ein Eingang";
+#endif
+  }
+  if (de != -1) {
+    if (!pinExists(de) || pinReserved(de, why)) return "DE-Pin " + String(de) + " ist nicht verwendbar" + (why.length() ? " (" + why + ")" : "");
+#if !CONFIG_IDF_TARGET_ESP32C3
+    if (de >= 34) return "DE-Pin " + String(de) + " ist nur ein Eingang";
+#endif
+  }
+  if (tx != -1 && tx == rx) return "RX und TX sind derselbe Pin";
+  if (de != -1 && (de == rx || de == tx)) return "DE ist derselbe Pin wie RX oder TX";
+  return "";
+}
 
 void formatEntry(const SnifferLog::Entry &e, String &out) {
   char tmp[16];
@@ -122,6 +199,7 @@ static void sniff() {
     if (lineLen && now - lastByteMs > 100) flushLine();
     if (!lineLen) lineStartMs = now;
     lastByteMs = now;
+    lastRxMs = now;
     line[lineLen++] = byte;
     rawBytes++;
     size_t frameLen = 0;
@@ -129,6 +207,7 @@ static void sniff() {
       frames++;
       flushLine();
       emitFrame(decoder.buf, frameLen);
+      masterOnFrame(decoder.buf, frameLen);
     } else if (lineLen == sizeof(line)) {
       flushLine();
     }
@@ -137,22 +216,30 @@ static void sniff() {
 }
 
 void setup() {
-  pinMode(RS485_DE_PIN, OUTPUT);
-  digitalWrite(RS485_DE_PIN, LOW);
   Serial.begin(115200);
   loadConfig();
+  if (config.dePin >= 0) {
+    pinMode(config.dePin, OUTPUT);
+    digitalWrite(config.dePin, LOW);  // Sender aus, nur im Master-Betrieb beim Senden an
+  }
   Serial1.setRxBufferSize(2048);
-  Serial1.begin(config.baud, SERIAL_8N1, RS485_RX_PIN, -1);
+  // Sniffer: kein TX-Pin. Master: TX-Pin nur, wenn einer eingestellt ist.
+  Serial1.begin(config.baud, SERIAL_8N1, config.rxPin, config.master ? config.txPin : -1);
   delay(1500);
-  Serial.printf("\nSMA-Sniffer %s: %lu Baud 8N1, RX=GPIO%d, DE=GPIO%d (LOW)\n", FW_VERSION,
-                (unsigned long)config.baud, RS485_RX_PIN, RS485_DE_PIN);
+  Serial.printf("\nSMA-ESP %s (%s): %lu Baud 8N1, RX=GPIO%d, TX=GPIO%d, DE=GPIO%d\n", FW_VERSION,
+                config.master ? "Master" : "Sniffer", (unsigned long)config.baud, config.rxPin,
+                config.master ? config.txPin : -1, config.dePin);
   networkBegin();
+  masterBegin();
+  mqttBegin();
   webBegin();
 }
 
 void loop() {
   sniff();
   networkLoop();
+  masterLoop();
+  mqttLoop();
   webLoop();
   delay(1);
 }

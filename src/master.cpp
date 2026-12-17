@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// SMA-Net-Master: Geraete suchen, Kanallisten holen, Momentanwerte abfragen.
+// Ablauf wie am Bus mitgeschnitten (siehe docs/protokoll.md). Es darf nur ein Master am Bus sein.
+#include <LittleFS.h>
+#include <algorithm>
+#include <time.h>
+#include "master.h"
+#include "smanet.h"
+#include "state.h"
+
+std::vector<Device> devices;
+static std::vector<DevType *> types;
+
+enum State {
+  ST_OFF, ST_DISC, ST_COLLECT, ST_ADDR, ST_CINFO, ST_SYN, ST_SYNWAIT, ST_DATA, ST_PAUSE
+};
+static State state = ST_OFF;
+static String stateText = "aus";
+
+static const uint8_t CMD_GET_NET_START = 6, CMD_CFG_NETADR = 3, CMD_GET_CINFO = 9, CMD_SYN_ONLINE = 10,
+                     CMD_GET_DATA = 11;
+static const uint32_t DISCOVERY_EVERY_MS = 30UL * 60 * 1000;
+static const uint32_t OFFLINE_RETRY_MS = 120UL * 1000;
+static const size_t MAX_DEVICES = 16;
+static const size_t MAX_CINFO = 40000;
+
+// ---------------------------------------------------------------- Anfrage
+struct Req {
+  bool active = false, sent = false, noReply = false, anySrc = false;
+  uint16_t dst = 0, expectSrc = 0, rxSrc = 0;
+  uint32_t serial = 0;  // bei CFG_NETADR: Antwort muss diese Seriennummer enthalten
+  uint8_t ctrl = 0, cnt = 0, cmd = 0, pl[8], plLen = 0;
+  uint32_t sendAt = 0, deadline = 0, timeoutMs = 5000;
+  uint8_t retries = 0, retriesMax = 2;
+  std::vector<uint8_t> rx;
+  int result = 0;  // 0 laeuft, 1 ok, -1 keine Antwort
+} req;
+
+static void reqBegin(uint16_t dst, uint8_t cmd, bool broadcast, const uint8_t *pl, size_t n,
+                     uint32_t timeoutMs, uint8_t retries, bool noReply, uint32_t delayMs = 100) {
+  req.active = true;
+  req.sent = false;
+  req.noReply = noReply;
+  req.anySrc = false;
+  req.dst = broadcast ? 0 : dst;
+  req.expectSrc = dst;
+  req.ctrl = broadcast ? 0x80 : 0x00;
+  req.cnt = 0;
+  req.cmd = cmd;
+  req.plLen = n > sizeof(req.pl) ? sizeof(req.pl) : n;
+  if (req.plLen) memcpy(req.pl, pl, req.plLen);
+  req.timeoutMs = timeoutMs;
+  req.retries = req.retriesMax = retries;
+  req.sendAt = millis() + delayMs;
+  req.rx.clear();
+  req.result = 0;
+}
+
+static void transmit() {
+  uint8_t out[64];
+  size_t n = smanetBuild(out, 0, req.dst, req.ctrl, req.cnt, req.cmd, req.pl, req.plLen);
+  if (config.dePin >= 0) digitalWrite(config.dePin, HIGH);
+  Serial1.write(out, n);
+  if (config.dePin >= 0) {
+    Serial1.flush();
+    digitalWrite(config.dePin, LOW);
+  }
+  req.sent = true;
+  req.deadline = millis() + n * 10000UL / config.baud + 20 + req.timeoutMs;
+}
+
+static void reqLoop() {
+  if (!req.active) return;
+  uint32_t now = millis();
+  if (!req.sent) {
+    // Nach dem Empfang kurz warten, auch wenn der Bus noch belegt aussieht
+    if ((int32_t)(now - req.sendAt) >= 0 && now - lastRxMs >= 40) {
+      transmit();
+      if (req.noReply) {
+        req.active = false;
+        req.result = 1;
+      }
+    }
+  } else if ((int32_t)(now - req.deadline) >= 0) {
+    if (req.retries) {  // gleiche Anfrage noch einmal
+      req.retries--;
+      req.sent = false;
+      req.sendAt = now + 100;
+    } else {
+      req.active = false;
+      req.result = -1;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Hilfen
+static void setState(State s, const String &text) {
+  state = s;
+  stateText = text;
+}
+
+static uint32_t unixNow() {
+  time_t t = time(nullptr);
+  return t > 1700000000 ? (uint32_t)t : 1765000000UL + millis() / 1000;  // ohne NTP: feste Zeit
+}
+
+static uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+static String typeFile(const char *name) {
+  char s[16];
+  slugify(name, s, sizeof(s));
+  return String("/cl_") + s + ".bin";
+}
+
+static DevType *findType(const char *name) {
+  for (DevType *t : types)
+    if (!strcmp(t->name, name)) return t;
+  DevType *t = new DevType();
+  strlcpy(t->name, name, sizeof(t->name));
+  types.push_back(t);
+  // gespeicherte Kanalliste laden
+  File f = LittleFS.open(typeFile(name), "r");
+  if (f) {
+    std::vector<uint8_t> data(f.size());
+    f.read(data.data(), data.size());
+    f.close();
+    if (chanlistSpots(data.data(), data.size(), t->spots) && t->spots.size()) {
+      t->ready = true;
+      logMessage(String("Kanalliste ") + name + " aus dem Speicher: " + t->spots.size() + " Momentwerte");
+    }
+  }
+  return t;
+}
+
+static Device *deviceBySerial(uint32_t serial) {
+  for (Device &d : devices)
+    if (d.serial == serial) return &d;
+  return nullptr;
+}
+
+const char *formatSpot(const SpotChan &c, double value, char *buf, size_t cap) {
+  OutUnit u = outUnit(c.unit);
+  double g = (c.kind == CH_ANALOG || c.kind == CH_COUNTER) ? fabs((double)c.gain) * u.scale : 1;
+  snprintf(buf, cap, "%.*f", decimalsFor(g), value * u.scale);
+  return u.unit;
+}
+
+// ---------------------------------------------------------------- Suche
+struct Found {
+  uint32_t serial;
+  char type[9];
+  uint16_t addr;
+};
+static std::vector<Found> found;
+static uint32_t collectStart = 0, lastFound = 0, lastDiscovery = 0, pauseUntil = 0, roundStart = 0;
+static size_t addrIdx = 0, pollIdx = 0;
+static bool discoverRequested = false;
+static Device *cinfoDev = nullptr;  // Geraet, dessen Kanalliste gerade geladen wird
+static std::vector<uint16_t> usedAddr;
+
+void masterRediscover() { discoverRequested = true; }
+
+static void startDiscovery() {
+  found.clear();
+  setState(ST_DISC, "Suche nach Ger\xC3\xA4ten");
+  logMessage("Master: Ger\xC3\xA4tesuche");
+  reqBegin(0, CMD_GET_NET_START, true, nullptr, 0, 0, 0, true, 200);
+}
+
+// ---------------------------------------------------------------- Empfang
+void masterOnFrame(const uint8_t *f, size_t n) {
+  if (state == ST_OFF || n < 11) return;
+  uint16_t src = f[4] | (f[5] << 8);
+  uint8_t ctrl = f[8], cnt = f[9], cmd = f[10];
+  const uint8_t *pl = f + 11;
+  size_t plen = n - 11;
+  if (src == 0 || ctrl != 0x40) return;  // eigene Rahmen (Echo des Moduls) und Anfragen ignorieren
+
+  if (state == ST_COLLECT && cmd == CMD_GET_NET_START && plen >= 12) {
+    uint32_t serial = le32(pl);
+    for (Found &x : found)
+      if (x.serial == serial) return;
+    Found x;
+    x.serial = serial;
+    x.addr = src;
+    chanText(x.type, pl + 4, 8);
+    found.push_back(x);
+    lastFound = millis();
+    return;
+  }
+
+  if (!req.active || !req.sent || req.cmd != cmd) return;
+  if (req.anySrc) {
+    if (plen < 4 || le32(pl) != req.serial) return;
+  } else if (src != req.expectSrc) {
+    return;
+  }
+  req.rxSrc = src;
+  req.rx.insert(req.rx.end(), pl, pl + plen);
+  if (req.rx.size() > MAX_CINFO) {
+    req.active = false;
+    req.result = -1;
+    return;
+  }
+  if ((cmd == CMD_GET_CINFO || cmd == CMD_GET_DATA) && cnt != 0) {
+    // weitere Teile mit leerer Anfrage und demselben Zaehler abholen
+    req.plLen = 0;
+    req.cnt = cnt;
+    req.sent = false;
+    req.sendAt = millis() + 80;
+    req.retries = req.retriesMax;
+    return;
+  }
+  req.active = false;
+  req.result = 1;
+}
+
+// ---------------------------------------------------------------- Ablauf
+static void publishStatus(Device &d, bool online) {
+  if (d.online != online) {
+    d.online = online;
+    d.pubStatus = true;
+    logMessage(String("Master: ") + d.type + " (Adresse " + d.addr + ") " + (online ? "online" : "offline"));
+  }
+}
+
+static bool storeChannelList(DevType *t, const std::vector<uint8_t> &data) {
+  std::vector<SpotChan> spots;
+  if (!chanlistSpots(data.data(), data.size(), spots) || spots.empty()) return false;
+  t->spots = spots;
+  t->ready = true;
+  File f = LittleFS.open(typeFile(t->name), "w");
+  if (f) {
+    f.write(data.data(), data.size());
+    f.close();
+  }
+  return true;
+}
+
+static void parseData(Device &d) {
+  const std::vector<uint8_t> &r = req.rx;
+  DevType *t = d.dt;
+  if (r.size() < SPOT_HEADER || le16(r.data()) != 0x090F) return;
+  std::vector<double> vals(t->spots.size());
+  size_t pos = SPOT_HEADER;
+  for (size_t i = 0; i < t->spots.size(); i++) {
+    if (!spotValue(t->spots[i], r.data(), r.size(), pos, vals[i])) {
+      logMessage(String("Master: Antwort von ") + d.type + " ist zu kurz (" + r.size() + " Byte)");
+      return;
+    }
+  }
+  d.vals.swap(vals);
+  d.lastOk = millis();
+  d.fails = 0;
+  d.polls++;
+  d.pubValues = true;
+  publishStatus(d, true);
+}
+
+void masterBegin() {
+  if (!config.master) {
+    stateText = "aus (Sniffer)";
+    return;
+  }
+  LittleFS.begin(true);
+  devices.reserve(MAX_DEVICES);
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+  logMessage("Master: gestartet, nur ein Master darf am Bus sein");
+  startDiscovery();
+}
+
+static void nextDevicePoll() {
+  uint32_t now = millis();
+  while (pollIdx < devices.size()) {
+    Device &d = devices[pollIdx];
+    bool due = d.online || (int32_t)(now - d.nextTry) >= 0;
+    if (d.dt && d.dt->ready && due) {
+      uint8_t t[4] = {0, 0, 0, 0};
+      uint32_t ts = unixNow();
+      for (int i = 0; i < 4; i++) t[i] = ts >> (8 * i);
+      setState(ST_SYN, String("Abfrage ") + d.type);
+      reqBegin(0, CMD_SYN_ONLINE, true, t, 4, 0, 0, true, 100);
+      return;
+    }
+    pollIdx++;
+  }
+  // Runde fertig
+  setState(ST_PAUSE, "Pause bis zur n\xC3\xA4" "chsten Runde");
+  pauseUntil = roundStart + config.interval * 1000UL;
+  if ((int32_t)(pauseUntil - now) < 0) pauseUntil = now;
+}
+
+void masterLoop() {
+  if (state == ST_OFF) return;
+  reqLoop();
+  uint32_t now = millis();
+  switch (state) {
+    case ST_DISC:
+      if (!req.active) {
+        collectStart = lastFound = now;
+        setState(ST_COLLECT, "Suche nach Ger\xC3\xA4ten");
+      }
+      break;
+    case ST_COLLECT:
+      if ((now - lastFound > 5000 && now - collectStart > 6000) || now - collectStart > 15000) {
+        lastDiscovery = now;
+        std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.serial < b.serial; });
+        logMessage(String("Master: ") + found.size() + " Ger\xC3\xA4te gefunden");
+        if (found.empty() && !devices.empty()) {
+          setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");  // bekannte Ger\xC3\xA4te weiter abfragen
+        } else if (found.empty()) {
+          setState(ST_PAUSE, "keine Ger\xC3\xA4te gefunden, neuer Versuch in 60 s");
+          pauseUntil = now + 60000;
+          discoverRequested = true;
+        } else {
+          addrIdx = 0;
+          usedAddr.clear();
+          setState(ST_ADDR, "Adressen vergeben");
+        }
+      }
+      break;
+    case ST_ADDR:
+      if (req.active) break;
+      if (req.result != 0 && addrIdx > 0) {
+        // Ergebnis des vorigen CFG_NETADR
+        Found &f = found[addrIdx - 1];
+        Device *d = deviceBySerial(f.serial);
+        if (d) {
+          d->addr = req.result == 1 ? req.rxSrc : f.addr;
+          usedAddr.back() = d->addr;
+        }
+        req.result = 0;
+      }
+      if (addrIdx < found.size()) {
+        Found &f = found[addrIdx++];
+        // Adresse behalten, wenn sie gueltig und frei ist, sonst die niedrigste freie
+        auto taken = [&](uint16_t a) { return std::find(usedAddr.begin(), usedAddr.end(), a) != usedAddr.end(); };
+        uint16_t want = f.addr;
+        if (want < 1 || want > 254 || taken(want)) {
+          want = 1;
+          while (taken(want)) want++;
+        }
+        usedAddr.push_back(want);
+        Device *d = deviceBySerial(f.serial);
+        if (!d) {
+          if (devices.size() >= MAX_DEVICES) break;
+          devices.emplace_back();
+          d = &devices.back();
+          d->serial = f.serial;
+          strlcpy(d->type, f.type, sizeof(d->type));
+          d->pubDisc = true;
+        }
+        d->addr = f.addr;
+        uint8_t pl[6];
+        for (int i = 0; i < 4; i++) pl[i] = f.serial >> (8 * i);
+        pl[4] = want & 0xFF;
+        pl[5] = want >> 8;
+        reqBegin(0, CMD_CFG_NETADR, true, pl, 6, 2000, 2, false, 200);
+        req.anySrc = true;
+        req.serial = f.serial;
+        logMessage(String("Master: ") + f.type + " gefunden bei Adresse " + f.addr + ", setze " + want);
+      } else {
+        setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");
+      }
+      break;
+    case ST_CINFO: {
+      if (req.active) break;
+      if (cinfoDev) {  // Ergebnis der letzten Anfrage auswerten
+        Device *dd = cinfoDev;
+        cinfoDev = nullptr;
+        if (req.result == 1 && storeChannelList(dd->dt, req.rx)) {
+          logMessage(String("Master: Kanalliste ") + dd->type + " geladen: " + dd->dt->spots.size() + " Momentwerte");
+          for (Device &x : devices)
+            if (x.dt == dd->dt) x.pubDisc = true;
+        } else {
+          logMessage(String("Master: Kanalliste ") + dd->type + " konnte nicht gelesen werden");
+          dd->dt->retryAt = now + 10 * 60000UL;
+        }
+        req.result = 0;
+      }
+      Device *todo = nullptr;
+      for (Device &d : devices) {
+        if (!d.dt) d.dt = findType(d.type);
+        if (!todo && !d.dt->ready && (int32_t)(now - d.dt->retryAt) >= 0) todo = &d;
+      }
+      if (todo) {
+        cinfoDev = todo;
+        setState(ST_CINFO, String("Kanalliste laden: ") + todo->type);
+        logMessage(String("Master: lade Kanalliste ") + todo->type + " (dauert bei 1200 Baud einige Minuten)");
+        req.rx.reserve(20000);
+        reqBegin(todo->addr, CMD_GET_CINFO, false, nullptr, 0, 6000, 3, false, 100);
+      } else {
+        roundStart = now;
+        pollIdx = 0;
+        nextDevicePoll();
+      }
+      break;
+    }
+    case ST_SYN:
+      if (!req.active) {
+        pauseUntil = now + 1000;  // die Geraete brauchen etwas Zeit, die Werte einzufrieren
+        setState(ST_SYNWAIT, stateText);
+      }
+      break;
+    case ST_SYNWAIT:
+      if ((int32_t)(now - pauseUntil) >= 0) {
+        Device &d = devices[pollIdx];
+        const uint8_t pl[3] = {0x0F, 0x09, 0x00};
+        setState(ST_DATA, stateText);
+        reqBegin(d.addr, CMD_GET_DATA, false, pl, 3, 4000, d.online ? 2 : 0, false, 0);
+      }
+      break;
+    case ST_DATA:
+      if (!req.active) {
+        Device &d = devices[pollIdx];
+        if (req.result == 1) {
+          parseData(d);
+        } else {
+          d.fails++;
+          if (d.online) publishStatus(d, false);
+          d.nextTry = now + OFFLINE_RETRY_MS;
+        }
+        pollIdx++;
+        nextDevicePoll();
+      }
+      break;
+    case ST_PAUSE:
+      if ((int32_t)(now - pauseUntil) >= 0) {
+        if (discoverRequested || now - lastDiscovery > DISCOVERY_EVERY_MS) {
+          discoverRequested = false;
+          startDiscovery();
+        } else {
+          roundStart = now;
+          pollIdx = 0;
+          nextDevicePoll();
+        }
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+String masterState() { return stateText; }
+
+static String jsonEsc(const char *s) {
+  String o;
+  for (; *s; s++) {
+    if (*s == '"' || *s == '\\') o += '\\';
+    if ((uint8_t)*s >= 0x20) o += *s;
+  }
+  return o;
+}
+
+String devicesJson() {
+  String j = "[";
+  for (size_t i = 0; i < devices.size(); i++) {
+    Device &d = devices[i];
+    if (i) j += ',';
+    j += "{\"addr\":" + String(d.addr) + ",\"serial\":" + String(d.serial) + ",\"type\":\"" + jsonEsc(d.type) +
+         "\",\"online\":" + (d.online ? "true" : "false") + ",\"age\":" +
+         String(d.lastOk ? (long)((millis() - d.lastOk) / 1000) : -1L) + ",\"vals\":[";
+    bool first = true;
+    if (d.dt && d.vals.size() == d.dt->spots.size()) {
+      for (size_t k = 0; k < d.vals.size(); k++) {
+        const SpotChan &c = d.dt->spots[k];
+        if (!c.publish) continue;
+        char buf[24];
+        const char *unit = formatSpot(c, d.vals[k], buf, sizeof(buf));
+        if (!first) j += ',';
+        first = false;
+        j += String("{\"n\":\"") + jsonEsc(c.name) + "\",\"v\":\"" + buf + "\",\"u\":\"" + jsonEsc(unit) + "\"}";
+      }
+    }
+    j += "]}";
+  }
+  return j + "]";
+}

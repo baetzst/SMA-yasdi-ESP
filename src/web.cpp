@@ -64,6 +64,7 @@ static void head(String &p, const char *tab) {
   p += strcmp(tab, "/log") == 0 ? "<div class=\"wrap wide\">" : "<div class=\"wrap\">";
   p += "<nav><h1>SMA-ESP</h1>";
   navLink(p, "/", "Status", tab);
+  navLink(p, "/devices", "Ger\xC3\xA4te", tab);
   navLink(p, "/settings", "Einstellungen", tab);
   navLink(p, "/firmware", "Firmware", tab);
   navLink(p, "/log", "Bus-Log", tab);
@@ -152,6 +153,8 @@ static void handleStatusJson() {
   json += ",\"sigt\":" + jsonString(sta ? String(rssi) + " dBm" : String("-"));
   json += ",\"bytes\":" + jsonString(String(rawBytes));
   json += ",\"frames\":" + jsonString(String(frames));
+  json += ",\"master\":" + jsonString(masterState());
+  json += ",\"mqtt\":" + jsonString(mqttState());
   json += ",\"used\":" + String((unsigned)(logBuffer.used() * 100 / 65536));
   json += String(",\"paused\":") + (capturePaused ? "true" : "false");
   json += String(",\"stop\":") + (logBuffer.stopWhenFull ? "true" : "false") + "}";
@@ -181,8 +184,14 @@ static void handleStatusPage() {
   rowClose(p);
   cardClose(p);
   cardOpen(p, "RS485-Bus");
+  rowRO(p, "Betriebsart", config.master ? "Master (sendet auf den Bus)" : "Sniffer (nur mith&ouml;ren)");
   rowRO(p, "Baudrate", String(config.baud) + " 8N1");
-  rowRO(p, "Pins", "RX GPIO" + String(RS485_RX_PIN) + ", DE GPIO" + String(RS485_DE_PIN));
+  rowRO(p, "Pins", "RX GPIO" + String(config.rxPin) + ", TX " + (config.master && config.txPin >= 0 ? "GPIO" + String(config.txPin) : String("-")) +
+                       ", DE " + (config.dePin >= 0 ? "GPIO" + String(config.dePin) : String("-")));
+  if (config.master) {
+    rowRO(p, "Master", "", "master");
+    rowRO(p, "MQTT", "", "mqtt");
+  }
   rowRO(p, "Empfangene Bytes", "", "bytes");
   rowRO(p, "G&uuml;ltige Rahmen", "", "frames");
   cardClose(p);
@@ -190,6 +199,31 @@ static void handleStatusPage() {
        ".then(function(d){for(var k in d){var e=document.getElementById(k);if(e)e.value=d[k]}"
        "document.getElementById('sig_i').style.width=d.sig+'%';document.getElementById('sig_t').textContent=d.sigt})"
        ".catch(function(){}).then(function(){setTimeout(upd,2000)})}upd();</script>";
+  sendPage(p);
+}
+
+// ---------------------------------------------------------------- Geraete
+static void handleDevices() {
+  if (!authorized()) return;
+  String p;
+  head(p, "/devices");
+  if (!config.master) {
+    p += "<div class=\"alert wa\">Der ESP l&auml;uft als Sniffer und fragt keine Ger&auml;te ab. "
+         "Die Betriebsart ist unter Einstellungen umschaltbar.</div>";
+    sendPage(p);
+    return;
+  }
+  p += "<div class=\"alert ok\" id=\"st\">&hellip;</div><div id=\"devs\"></div>"
+       "<form method=\"post\" action=\"/rediscover\"><button class=\"btn g\">Ger&auml;te neu suchen</button></form>";
+  p += "<script>function esc(t){return String(t).replace(/[&<>\"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]})}"
+       "function upd(){Promise.all([fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}),"
+       "fetch('/devices.json',{cache:'no-store'}).then(function(r){return r.json()})]).then(function(a){"
+       "document.getElementById('st').textContent=a[0].master+' \u2013 MQTT: '+a[0].mqtt;var h='';"
+       "a[1].forEach(function(d){h+='<div class=\"card\"><h6>'+esc(d.type)+' \u2013 Adresse '+d.addr+' \u2013 '+(d.online?'online':'offline')+'</h6><div class=\"b\">';"
+       "if(d.age>=0)h+='<p><small>Seriennummer '+d.serial+', letzte Antwort vor '+d.age+' s</small></p>';"
+       "d.vals.forEach(function(v){h+='<div class=\"row\"><label>'+esc(v.n)+'</label><div class=\"v\">'+esc(v.v)+' '+esc(v.u)+'</div></div>'});"
+       "h+='</div></div>'});document.getElementById('devs').innerHTML=h||'<p>Noch keine Ger&auml;te gefunden.</p>'})"
+       ".catch(function(){}).then(function(){setTimeout(upd,3000)})}upd();</script>";
   sendPage(p);
 }
 
@@ -274,9 +308,59 @@ static void handleSettings() {
   rowClose(p);
   cardClose(p);
   cardOpen(p, "RS485-Bus");
+  rowOpen(p, "Betriebsart");
+  p += String("<label><input type=\"radio\" name=\"mode\" value=\"sniffer\"") + (config.master ? "" : " checked") +
+       ">Sniffer (nur mith&ouml;ren)</label><br><label><input type=\"radio\" name=\"mode\" value=\"master\"" +
+       (config.master ? " checked" : "") + ">Master (fragt die Wechselrichter ab)</label>";
+  rowClose(p);
+  p += "<p><small>Im Master-Betrieb darf kein anderer Master (z.&nbsp;B. yasdi2mqtt) am Bus sein.</small></p>";
   rowOpen(p, "Baudrate");
   p += "<input name=\"baud\" type=\"number\" min=\"300\" max=\"115200\" value=\"" + String(config.baud) + "\">";
   rowClose(p);
+  rowOpen(p, "RX-Pin (GPIO)");
+  p += "<input name=\"rx\" type=\"number\" min=\"0\" max=\"39\" value=\"" + String(config.rxPin) + "\">";
+  rowClose(p);
+  rowOpen(p, "TX-Pin (GPIO)");
+  p += "<input name=\"tx\" type=\"number\" min=\"-1\" max=\"39\" value=\"" + String(config.txPin) + "\">";
+  rowClose(p);
+  rowOpen(p, "DE/RE-Pin (GPIO)");
+  p += "<input name=\"de\" type=\"number\" min=\"-1\" max=\"39\" value=\"" + String(config.dePin) + "\">";
+  rowClose(p);
+  p += "<p><small>-1 = nicht benutzt. Der DE/RE-Pin ist nur n&ouml;tig, wenn das RS485-Modul die Senderichtung nicht selbst umschaltet.</small></p>";
+  rowOpen(p, "Abfrage alle");
+  p += "<input name=\"interval\" type=\"number\" min=\"10\" max=\"3600\" value=\"" + String(config.interval) + "\">";
+  rowClose(p);
+  p += "<p><small>Sekunden zwischen zwei Abfragerunden. Eine Runde dauert bei 1200 Baud etwa 3 s je Ger&auml;t.</small></p>";
+  cardClose(p);
+  cardOpen(p, "MQTT");
+  rowOpen(p, "Server");
+  p += "<input name=\"mqhost\" maxlength=\"64\" placeholder=\"leer = kein MQTT\" value=\"" + esc(config.mqttHost) + "\">";
+  rowClose(p);
+  rowOpen(p, "Port");
+  p += "<input name=\"mqport\" type=\"number\" min=\"1\" max=\"65535\" value=\"" + String(config.mqttPort) + "\">";
+  rowClose(p);
+  rowOpen(p, "Benutzer");
+  p += "<input name=\"mquser\" maxlength=\"64\" autocomplete=\"off\" value=\"" + esc(config.mqttUser) + "\">";
+  rowClose(p);
+  rowOpen(p, "Passwort");
+  p += String("<input name=\"mqpass\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\"") +
+       (config.mqttPass.length() ? " placeholder=\"(unver&auml;ndert)\">" : ">");
+  rowClose(p);
+  rowOpen(p, "Pr&auml;fix");
+  p += "<input name=\"mqpre\" maxlength=\"32\" value=\"" + esc(config.mqttPrefix) + "\">";
+  rowClose(p);
+  rowOpen(p, "");
+  p += String("<label><input type=\"checkbox\" name=\"hadisc\" value=\"1\"") + (config.discovery ? " checked" : "") +
+       ">Home-Assistant-Discovery senden</label>";
+  rowClose(p);
+  rowOpen(p, "Discovery-Pr&auml;fix");
+  p += "<input name=\"mqdisc\" maxlength=\"32\" value=\"" + esc(config.discPrefix) + "\">";
+  rowClose(p);
+  rowOpen(p, "");
+  p += String("<label><input type=\"checkbox\" name=\"json\" value=\"1\"") + (config.jsonTopic ? " checked" : "") +
+       ">zus&auml;tzlich ein JSON-Thema je Ger&auml;t</label>";
+  rowClose(p);
+  p += "<p><small>Themen: <code>Pr&auml;fix/Seriennummer/Kanal</code>, Verf&uuml;gbarkeit unter <code>Pr&auml;fix/Seriennummer/status</code>.</small></p>";
   cardClose(p);
   cardOpen(p, "Sicherheit");
   rowOpen(p, "Web-Passwort");
@@ -306,6 +390,39 @@ static void handleSave() {
   config.ssid = ssid;
   long baud = server.arg("baud").toInt();
   if (baud >= 300 && baud <= 115200) config.baud = baud;
+  bool master = server.arg("mode") == "master";
+  int rx = server.arg("rx").toInt(), tx = server.arg("tx").length() ? server.arg("tx").toInt() : -1,
+      de = server.arg("de").length() ? server.arg("de").toInt() : -1;
+  String err = validatePins(rx, tx, de);
+  if (!err.length() && master && tx < 0) err = "Im Master-Betrieb wird ein TX-Pin gebraucht";
+  if (err.length()) {
+    String p;
+    head(p, "/settings");
+    p += "<div class=\"alert er\">Nicht gespeichert: " + esc(err) + ".</div><p><a class=\"btn g\" href=\"/settings\">Zur&uuml;ck</a></p>";
+    sendPage(p);
+    return;
+  }
+  config.master = master;
+  config.rxPin = rx;
+  config.txPin = tx;
+  config.dePin = de;
+  long interval = server.arg("interval").toInt();
+  if (interval >= 10 && interval <= 3600) config.interval = interval;
+  config.mqttHost = server.arg("mqhost");
+  config.mqttHost.trim();
+  long port = server.arg("mqport").toInt();
+  if (port >= 1 && port <= 65535) config.mqttPort = port;
+  config.mqttUser = server.arg("mquser");
+  if (server.arg("mqpass").length()) config.mqttPass = server.arg("mqpass");
+  if (!config.mqttUser.length()) config.mqttPass = "";
+  String pre = server.arg("mqpre");
+  pre.trim();
+  if (pre.length()) config.mqttPrefix = pre;
+  String disc = server.arg("mqdisc");
+  disc.trim();
+  if (disc.length()) config.discPrefix = disc;
+  config.discovery = server.arg("hadisc") == "1";
+  config.jsonTopic = server.arg("json") == "1";
   if (server.arg("nowebpass") == "1") config.webPass = "";
   else if (server.arg("webpass").length()) config.webPass = server.arg("webpass");
   saveConfig();
@@ -470,6 +587,18 @@ void webBegin() {
   server.on("/", HTTP_GET, handleStatusPage);
   server.on("/s.css", HTTP_GET, [] { server.send_P(200, "text/css", CSS); });
   server.on("/status.json", HTTP_GET, handleStatusJson);
+  server.on("/devices", HTTP_GET, handleDevices);
+  server.on("/devices.json", HTTP_GET, [] {
+    if (!authorized()) return;
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", devicesJson());
+  });
+  server.on("/rediscover", HTTP_POST, [] {
+    if (!allowPost()) return;
+    masterRediscover();
+    server.sendHeader("Location", "/devices");
+    server.send(303, "text/plain", "");
+  });
   server.on("/settings", HTTP_GET, handleSettings);
   server.on("/scan", HTTP_GET, handleScan);
   server.on("/save", HTTP_POST, handleSave);

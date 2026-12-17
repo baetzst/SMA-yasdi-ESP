@@ -176,3 +176,5 @@ String networkStatus() {
   if (apActive) return "Access Point " + apName + error;
   return "nicht verbunden" + error;
 }
+
+bool networkOnline() { return WiFi.status() == WL_CONNECTED || ethUp(); }
