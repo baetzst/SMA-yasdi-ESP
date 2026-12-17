@@ -8,7 +8,7 @@
 template <size_t SIZE>
 class LogBuffer {
  public:
-  enum Type : uint8_t { RAW = 0, TEXT = 1 };
+  enum Type : uint8_t { RAW = 0, TEXT = 1, FRAME = 2 };
   struct Entry {
     uint32_t ms;
     uint8_t type;

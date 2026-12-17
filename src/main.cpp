@@ -43,6 +43,8 @@ void resetConfig() {
   prefs.end();
 }
 
+static const char *cmdName(uint8_t cmd);
+
 void formatEntry(const SnifferLog::Entry &e, String &out) {
   char tmp[16];
   snprintf(tmp, sizeof(tmp), "[%9lu]", (unsigned long)e.ms);
@@ -52,6 +54,14 @@ void formatEntry(const SnifferLog::Entry &e, String &out) {
       snprintf(tmp, sizeof(tmp), " %02X", e.data[i]);
       out += tmp;
     }
+  } else if (e.type == SnifferLog::FRAME && e.len == 11) {
+    // Protokoll (BE) | Quelle (LE) | Ziel (LE) | Ctrl | Paketzaehler | Cmd | Laenge (LE)
+    char text[128];
+    snprintf(text, sizeof(text),
+             " -> prot=%02X%02X src=%u dst=%u ctrl=%02X cnt=%u cmd=%u %s len=%u", e.data[0],
+             e.data[1], e.data[2] | (e.data[3] << 8), e.data[4] | (e.data[5] << 8), e.data[6],
+             e.data[7], e.data[8], cmdName(e.data[8]), e.data[9] | (e.data[10] << 8));
+    out += text;
   } else {
     out += ' ';
     for (size_t i = 0; i < e.len; i++) out += (char)e.data[i];
@@ -98,12 +108,11 @@ static const char *cmdName(uint8_t cmd) {
 static void emitFrame(const uint8_t *f, size_t n) {
   // FF 03 | Protokoll (BE) | Quelle (LE) | Ziel (LE) | Ctrl | Paketzaehler | Cmd
   if (n < 11) return;
-  char text[128];
-  int len = snprintf(text, sizeof(text),
-                     "-> prot=%02X%02X src=%u dst=%u ctrl=%02X cnt=%u cmd=%u %s len=%u",
-                     f[2], f[3], f[4] | (f[5] << 8), f[6] | (f[7] << 8), f[8], f[9],
-                     f[10], cmdName(f[10]), (unsigned)(n - 11));
-  emit(millis(), SnifferLog::TEXT, (const uint8_t *)text, len);
+  uint8_t d[11];
+  memcpy(d, f + 2, 9);  // Protokoll, Quelle, Ziel, Ctrl, Zaehler, Cmd
+  d[9] = (n - 11) & 0xFF;
+  d[10] = (n - 11) >> 8;
+  emit(millis(), SnifferLog::FRAME, d, sizeof(d));
 }
 
 static void sniff() {

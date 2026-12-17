@@ -6,7 +6,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [esp32dev, esp32c3-supermini, wt32-eth01]
+        # bei jedem Push nur das DevKit, alle drei Boards nur bei manuellem Start
+        env: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["esp32dev","esp32c3-supermini","wt32-eth01"]' || '["esp32dev"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

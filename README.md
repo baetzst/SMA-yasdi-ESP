@@ -57,3 +57,8 @@ Kommt gar nichts: pruefen, ob am Modul RXD und TXD anders herum bezeichnet sind.
 LGPL 2.1 oder neuer, siehe [LICENSE](LICENSE), wie [YASDI](https://github.com/konstantinblaesi/yasdi)
 von SMA Solar Technology AG, dessen Quellen als Protokollreferenz dienen.
 Dies ist kein Projekt von SMA.
+
+## Langer Mitschnitt
+Der Puffer im ESP (64 KiB) reicht fuer etwa 10 Minuten Busverkehr. Fuer laengere Aufzeichnungen
+im Reiter Bus-Log die Seite offen und im Vordergrund lassen: Sie schreibt alles mit, ein Klick auf
+"Mitschnitt im Browser speichern" laedt die Datei herunter.

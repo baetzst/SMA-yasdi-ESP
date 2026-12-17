@@ -34,7 +34,7 @@ yasdi2mqtt sendet die Momentanwerte (cType 0x0800, ohne Testbit 0x2000), deren
 Lese-Level (`Level & 0x00F0`) 0 ist. Bei allen sechs Testgeraeten stimmen die Namen.
 
 ## Am Bus bestaetigt (Mitschnitt mit dem Sniffer, 6 Geraete, 5 Typen, ca. 6 Minuten)
-534 von 535 Rahmen hatten eine gueltige Pruefsumme (der letzte war beim Herunterladen abgeschnitten).
+534 von 535 Rahmen hatten eine gueltige Pruefsumme (beim letzten fehlt der Rest, weil der 64-KiB-Puffer nach knapp 6 Minuten voll war).
 Verdrahtung, 1200 Baud und die Maskierung (7D + Byte XOR 20 auch fuer 11 und 13) stimmen.
 
 Ctrl: 0x80 = Broadcast-Anfrage, 0x00 = Anfrage an ein Geraet, 0x40 = Antwort.

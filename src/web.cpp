@@ -377,15 +377,16 @@ static void handleUpdateDone() {
 // ---------------------------------------------------------------- Bus-Log
 static const char LOG_JS[] PROGMEM = R"JS(<script>
 var $=function(i){return document.getElementById(i)};
-var pos=0,text='';
+var pos=0,text='',all=[],allLen=0,more=false;
 function post(u){return fetch(u,{method:'POST'})}
 $('pause').onclick=function(){post('/pause')};
 $('full0').onclick=function(){post('/full?stop=0')};
 $('full1').onclick=function(){post('/full?stop=1')};
-$('clear').onclick=function(){post('/clear').then(function(){text='';$('out').textContent=''})};
+$('clear').onclick=function(){post('/clear').then(function(){text='';all=[];allLen=0;$('out').textContent=''})};
+$('save').onclick=function(){var b=new Blob(['# SMA-Sniffer, Browser-Mitschnitt\n'].concat(all),{type:'text/plain'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='sma-sniffer-browser.log';a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},5000)};
 function poll(){
   fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
-    $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Rahmen, Puffer '+s.used+' %'+(s.paused?', PAUSE':'');
+    $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Rahmen, Puffer '+s.used+' %, im Browser '+Math.round(allLen/1024)+' KiB'+(s.paused?', PAUSE':'');
     $('pause').textContent=s.paused?'Fortsetzen':'Pause';
     $('full1').checked=s.stop;$('full0').checked=!s.stop;
     return fetch('/log/data?from='+pos,{cache:'no-store'});
@@ -393,13 +394,15 @@ function poll(){
     var next=r.headers.get('X-Next');
     return r.text().then(function(t){
       if(next)pos=next;
+      more=t.length>6000;
       if(!t)return;
+      if(allLen<50000000){all.push(t);allLen+=t.length}
       var o=$('out'),end=o.scrollTop+o.clientHeight>=o.scrollHeight-30;
       text=(text+t).slice(-100000);
       o.textContent=text;
       if(end)o.scrollTop=o.scrollHeight;
     });
-  }).catch(function(){}).then(function(){setTimeout(poll,1000)});
+  }).catch(function(){}).then(function(){setTimeout(poll,more?0:1000)});
 }
 poll();
 </script>)JS";
@@ -410,7 +413,9 @@ static void handleLogPage() {
   head(p, "/log");
   cardOpen(p, "Bus-Log");
   p += "<p><button class=\"btn g\" id=\"pause\">Pause</button>"
-       "<button class=\"btn g\" id=\"clear\">Leeren</button><a class=\"btn\" href=\"/log/download\">Herunterladen</a></p>"
+       "<button class=\"btn g\" id=\"clear\">Leeren</button><a class=\"btn\" href=\"/log/download\">Herunterladen</a>"
+       "<button class=\"btn g\" id=\"save\">Mitschnitt im Browser speichern</button></p>"
+       "<p><small>Die Seite schreibt bei offener Seite alles mit und ist nicht auf den Speicher des ESP begrenzt. Seite im Vordergrund lassen.</small></p>"
        "<p><b>Wenn Speicher voll</b><br>"
        "<label><input type=\"radio\" name=\"full\" value=\"0\" id=\"full0\">&Uuml;berschreiben (&auml;lteste Eintr&auml;ge fallen weg)</label><br>"
        "<label><input type=\"radio\" name=\"full\" value=\"1\" id=\"full1\">Anhalten (Anfang bleibt erhalten)</label></p>"
