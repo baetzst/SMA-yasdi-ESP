@@ -32,3 +32,26 @@ Die Cache-Datei von YASDI hat davor ein Versionsbyte (10).
 
 yasdi2mqtt sendet die Momentanwerte (cType 0x0800, ohne Testbit 0x2000), deren
 Lese-Level (`Level & 0x00F0`) 0 ist. Bei allen sechs Testgeraeten stimmen die Namen.
+
+## Am Bus bestaetigt (Mitschnitt mit dem Sniffer, 6 Geraete, 5 Typen, ca. 6 Minuten)
+534 von 535 Rahmen hatten eine gueltige Pruefsumme (der letzte war beim Herunterladen abgeschnitten).
+Verdrahtung, 1200 Baud und die Maskierung (7D + Byte XOR 20 auch fuer 11 und 13) stimmen.
+
+Ctrl: 0x80 = Broadcast-Anfrage, 0x00 = Anfrage an ein Geraet, 0x40 = Antwort.
+
+### Geraetesuche (yasdi2mqtt, ca. 19 s bei 6 Geraeten)
+1. Master (Adresse 0) sendet Broadcast `GET_NET_START` (Cmd 6). Jedes Geraet antwortet mit
+   Seriennummer (LE32) + Typ (8 Zeichen, z. B. `WR33-008`).
+2. Fuer jedes Geraet ein `CFG_NETADR` (Cmd 3) mit Seriennummer + Adresse (LE16), das Geraet bestaetigt.
+3. Broadcast `GET_NET` (Cmd 1): Geraete ohne Adresse melden sich mit Quelle 0xFFFF und Typ.
+   Ein Geraet blieb bei Adresse 0xFFFF, es wurde danach mit Ziel 0xFFFF abgefragt.
+   Warum, ist noch ungeklaert, vor dem Master-Code pruefen.
+4. Es gibt keine Angabe zur Geraeteanzahl auf dem Bus, die Suche endet nach einer Wartezeit.
+
+### Abfrage (Zyklus)
+- Pro Geraet: `SYN_ONLINE` (Cmd 10, Broadcast) mit der aktuellen Unix-Zeit (LE32), danach `GET_DATA`
+  (Cmd 11) mit Nutzdaten `0F 09 00` (alle Momentanwerte). Die Antwort kommt in zwei Teilen:
+  erster Teil Paketzaehler 1, der Master fragt mit leerem `GET_DATA` nach, der Rest hat Zaehler 0.
+- Antwort beginnt mit `01 00` + Zeit (LE32) + `01 00 00 00`, dann die Rohwerte in Reihenfolge der Kanalliste.
+- Antwortzeit eines Geraets ca. 100 bis 150 ms, ein Durchlauf aller 6 Geraete dauert ca. 19 s.
+- Die Kanallisten kamen aus dem Cache, `GET_CINFO` (Cmd 9) wurde nicht gesendet. Dafuer fehlt noch ein Mitschnitt.
