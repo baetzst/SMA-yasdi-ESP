@@ -23,7 +23,7 @@ oder seiner IP erreichbar.
   Neustart, Werkseinstellungen
 - **Firmware:** Update mit `firmware.bin` aus dem GitHub-Actions-Artefakt
 - **Bus-Log:** Live-Ansicht, Pause, Leeren, Download (Puffer 64 KiB im RAM).
-  "Voll: anhalten" behaelt den Anfang einer Aufzeichnung, z. B. die Geraetesuche
+  "Aufzeichnung laeuft bis voll" behaelt den Anfang einer Aufzeichnung, z. B. die Geraetesuche
 
 Der Access Point ist ohne Passwort: Solange er offen ist, kann jeder in Reichweite die
 Einstellungen aendern, wenn kein Web-Passwort gesetzt ist. HTTP ist unverschluesselt.
@@ -44,7 +44,7 @@ DI / TXD des Moduls bleibt beim Sniffer unbeschaltet.
 ## Bauen und aufzeichnen
 
     pio run -e esp32dev -t upload
-Dann im Reiter Bus-Log "Voll: anhalten" waehlen, das Log leeren, yasdi2mqtt neu starten
+Dann im Reiter Bus-Log "Aufzeichnung laeuft bis voll" waehlen, das Log leeren, yasdi2mqtt neu starten
 (damit die Geraetesuche dabei ist) und nach ein paar Minuten das Log herunterladen.
 Kommen Bytes, aber keine Zeile mit `->`: A und B tauschen.
 Kommt gar nichts: pruefen, ob am Modul RXD und TXD anders herum bezeichnet sind.

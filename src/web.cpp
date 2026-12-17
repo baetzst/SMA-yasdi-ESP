@@ -386,7 +386,7 @@ function poll(){
   fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
     $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Rahmen, Puffer '+s.used+' %'+(s.paused?', PAUSE':'');
     $('pause').textContent=s.paused?'Fortsetzen':'Pause';
-    $('full').textContent=s.stop?'Voll: anhalten':'Voll: überschreiben';
+    $('full').textContent=s.stop?'Aufzeichnung läuft bis voll (Klick: Altes überschreiben)':'Altes wird überschrieben (Klick: bei voll anhalten)';
     return fetch('/log/data?from='+pos,{cache:'no-store'});
   }).then(function(r){
     var next=r.headers.get('X-Next');
@@ -408,7 +408,7 @@ static void handleLogPage() {
   String p;
   head(p, "/log");
   cardOpen(p, "Bus-Log");
-  p += "<p><button class=\"btn g\" id=\"pause\">Pause</button><button class=\"btn g\" id=\"full\">Voll</button>"
+  p += "<p><button class=\"btn g\" id=\"pause\">Pause</button><button class=\"btn g\" id=\"full\">...</button>"
        "<button class=\"btn g\" id=\"clear\">Leeren</button><a class=\"btn\" href=\"/log/download\">Herunterladen</a></p>"
        "<pre id=\"out\"></pre><p><small id=\"info\"></small></p>";
   cardClose(p);
