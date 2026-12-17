@@ -45,7 +45,11 @@ Ctrl: 0x80 = Broadcast-Anfrage, 0x00 = Anfrage an ein Geraet, 0x40 = Antwort.
 2. Fuer jedes Geraet ein `CFG_NETADR` (Cmd 3) mit Seriennummer + Adresse (LE16), das Geraet bestaetigt.
 3. Broadcast `GET_NET` (Cmd 1): Geraete ohne Adresse melden sich mit Quelle 0xFFFF und Typ.
    Ein Geraet blieb bei Adresse 0xFFFF, es wurde danach mit Ziel 0xFFFF abgefragt.
-   Warum, ist noch ungeklaert, vor dem Master-Code pruefen.
+   Ursache (YASDI `stateconfig.c`/`plant.c`): Der Master aendert eine Adresse nur, wenn sie doppelt
+   vorkommt oder ausserhalb des erlaubten Bereichs liegt (unteres Byte 1..255, Bus-ID im Bereich).
+   0xFFFF liegt im Bereich und ist eindeutig, also bekommt das Geraet per `CFG_NETADR` wieder 0xFFFF.
+   Im Mitschnitt antworten die fuenf anderen Geraete bei `GET_NET_START` schon mit ihrer gespeicherten
+   Adresse (1..5), das sechste meldet 0xFFFF (noch nie vergeben).
 4. Es gibt keine Angabe zur Geraeteanzahl auf dem Bus, die Suche endet nach einer Wartezeit.
 
 ### Abfrage (Zyklus)
@@ -54,4 +58,18 @@ Ctrl: 0x80 = Broadcast-Anfrage, 0x00 = Anfrage an ein Geraet, 0x40 = Antwort.
   erster Teil Paketzaehler 1, der Master fragt mit leerem `GET_DATA` nach, der Rest hat Zaehler 0.
 - Antwort beginnt mit `01 00` + Zeit (LE32) + `01 00 00 00`, dann die Rohwerte in Reihenfolge der Kanalliste.
 - Antwortzeit eines Geraets ca. 100 bis 150 ms, ein Durchlauf aller 6 Geraete dauert ca. 19 s.
-- Die Kanallisten kamen aus dem Cache, `GET_CINFO` (Cmd 9) wurde nicht gesendet. Dafuer fehlt noch ein Mitschnitt.
+- Im ersten Mitschnitt kamen die Kanallisten aus dem Cache, `GET_CINFO` (Cmd 9) wurde nicht gesendet.
+
+### Kanalliste holen (`GET_CINFO`, zweiter Mitschnitt, Cache war geleert)
+- Pro Geraetetyp einmal, nach der Adressvergabe (hier ca. 11 Minuten fuer 5 Geraete, bei 1200 Baud).
+- Master sendet `GET_CINFO` (ctrl 0x00, cnt 0, **leere Nutzdaten**) an das Geraet.
+- Das Geraet antwortet mit Stuecken (ctrl 0x40) von meist 80 bis 81 Byte. Der Zaehler `cnt` zaehlt
+  **abwaerts** (z. B. 91, 90, ... 0). Der Master holt jedes weitere Stueck mit einem leeren `GET_CINFO`
+  (ctrl 0x00) mit demselben `cnt`. Das Stueck mit `cnt` 0 ist das letzte.
+- Alle Stuecke hintereinander ergeben die Kanalliste im Cache-Format (ohne das Versionsbyte).
+  Bei allen 5 Typen stimmt sie Byte fuer Byte mit der Cache-Datei von YASDI ueberein.
+- Groesse: 7,0 bis 8,1 KB bei den vier alten Typen, 15,0 KB beim WRTP2S39. Zeit: 94 bis 108 s bzw. 151 s je Typ.
+- Sonderfall WRTP2S39: Zaehler startet bei 255 und zaehlt nur bis 194 abwaerts, das letzte Stueck hat 0
+  (insgesamt 63 Stuecke, Stuecke 222 bis 248 Byte). Also nicht auf lueckenlosen Zaehler pruefen, sondern
+  bis `cnt` = 0 lesen und jeweils den zuletzt empfangenen Zaehler zurueckschicken.
+- Die Liste muss im Flash (LittleFS) liegen, ein Typ braucht bis 15 KB, die Verarbeitung also stueckweise.
