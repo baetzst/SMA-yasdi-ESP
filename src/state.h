@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta9"
+#define FW_VERSION "0.3.0-beta10"
 
 struct Config {
   String ssid;
@@ -46,7 +46,8 @@ typedef LogBuffer<LOG_SIZE> SnifferLog;
 extern Config config;
 extern SnifferLog logBuffer;
 extern bool capturePaused;
-extern uint8_t logMask;  // was ins Log kommt: 1 Meldungen, 2 Frames, 4 Rohdaten
+enum LogLevel : uint8_t { LOG_ERROR = 0, LOG_WARN = 1, LOG_INFO = 2, LOG_DEBUG = 3, LOG_TRACE = 4 };
+extern uint8_t logLevel;  // Fehler, Warnung, Info, Debug (+ entschluesselte Frames), Trace (+ Rohdaten)
 extern uint32_t rawBytes, frames;
 uint32_t badFrames();  // Frames mit falscher PrÃ¼fsumme (SignalqualitÃ¤t)
 
@@ -59,7 +60,7 @@ void resetConfig();
 // eine Log-Zeile als Text (mit Zeilenende) an out anhaengen
 void formatEntry(const SnifferLog::Entry &e, String &out);
 // Meldung auf USB ausgeben und ins Log schreiben
-void logMessage(const String &text);
+void logMessage(const String &text, LogLevel level = LOG_INFO);
 
 // Master (master.cpp), MQTT (mqtt.cpp)
 void masterBegin();

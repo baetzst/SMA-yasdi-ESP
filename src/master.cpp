@@ -126,7 +126,7 @@ static DevType *findType(const char *name) {
     f.close();
     if (chanlistSpots(data.data(), data.size(), t->spots) && t->spots.size()) {
       t->ready = true;
-      logMessage(String("Kanalliste ") + name + " aus dem Speicher: " + t->spots.size() + " Momentwerte");
+      logMessage(String("Kanalliste ") + name + " aus dem Speicher: " + t->spots.size() + " Momentwerte", LOG_DEBUG);
     }
   }
   return t;
@@ -244,7 +244,7 @@ static void publishStatus(Device &d, bool online) {
   if (d.online != online) {
     d.online = online;
     d.pubStatus = true;
-    logMessage(String("Master: ") + d.type + " (Adresse " + d.addr + ") " + (online ? "online" : "offline"));
+    logMessage(String("Master: ") + d.type + " (Adresse " + d.addr + ") " + (online ? "online" : "offline"), online ? LOG_INFO : LOG_WARN);
   }
 }
 
@@ -273,9 +273,9 @@ static void parseData(Device &d) {
   // (anderer Stand der Geraetesoftware): nach zwei Antworten hintereinander neu laden.
   if (!ok || pos != r.size()) {
     logMessage(String("Master: Antwort von ") + d.type + " passt nicht zur Kanalliste (" + r.size() + " Byte, erwartet " +
-               (ok ? pos : 0) + ")");
+               (ok ? pos : 0) + ")", LOG_WARN);
     if (++t->mismatch >= 2) {
-      logMessage(String("Master: Kanalliste ") + t->name + " wird verworfen und neu geladen");
+      logMessage(String("Master: Kanalliste ") + t->name + " wird verworfen und neu geladen", LOG_WARN);
       reloadTypes.push_back(t);
     }
     return;
@@ -411,7 +411,7 @@ void masterLoop() {
         reqBegin(0, CMD_CFG_NETADR, true, pl, 6, 2000, 2, false, 200);
         req.anySrc = true;
         req.serial = f.serial;
-        logMessage(String("Master: ") + f.type + " gefunden bei Adresse " + f.addr + ", setze " + want);
+        logMessage(String("Master: ") + f.type + " gefunden bei Adresse " + f.addr + ", setze " + want, LOG_DEBUG);
       } else {
         setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");
       }
@@ -426,7 +426,7 @@ void masterLoop() {
           for (Device &x : devices)
             if (x.dt == dd->dt) x.pubDisc = true;
         } else {
-          logMessage(String("Master: Kanalliste ") + dd->type + " konnte nicht gelesen werden");
+          logMessage(String("Master: Kanalliste ") + dd->type + " konnte nicht gelesen werden", LOG_ERROR);
           dd->dt->retryAt = now + 10 * 60000UL;
         }
         req.result = 0;

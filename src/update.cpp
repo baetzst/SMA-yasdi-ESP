@@ -47,13 +47,13 @@ static String connectError(NetworkClientSecure &client, int code) {
   else if (ESP.getMaxAllocHeap() < 50000) why = "zu wenig freier Speicher (" + String(ESP.getMaxAllocHeap()) + " B am St\xC3\xBC" "ck)";
   else why = "TCP-Verbindung zu " + ip.toString() + ":443 abgelehnt oder blockiert";
   String msg = "GitHub nicht erreichbar: " + why + " [" + HTTPClient::errorToString(code) + "]";
-  logMessage("Update: " + msg);
+  logMessage("Update: " + msg, LOG_ERROR);
   return msg;
 }
 
 static void doCheck() {
   waitForTime();
-  logMessage("Update: Pr\xC3\xBC" "fung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6" "\xC3\x9F" "ter Block " + String(ESP.getMaxAllocHeap()) + " B");
+  logMessage("Update: Pr\xC3\xBC" "fung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6" "\xC3\x9F" "ter Block " + String(ESP.getMaxAllocHeap()) + " B", LOG_DEBUG);
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;

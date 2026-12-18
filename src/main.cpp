@@ -9,7 +9,7 @@
 Config config;
 SnifferLog logBuffer;
 bool capturePaused = false;
-uint8_t logMask = MASTER_BUILD ? 1 : 7;  // Master: nur Meldungen; Sniffer: alles
+uint8_t logLevel = MASTER_BUILD ? LOG_INFO : LOG_TRACE;  // Master: Info; Sniffer: alles
 uint32_t rawBytes = 0, frames = 0;
 uint32_t lastRxMs = 0;
 
@@ -39,7 +39,8 @@ void loadConfig() {
   config.discovery = prefs.getBool("hadisc", true);
   config.level = prefs.getUChar("level", 0);
   config.betaUpdates = prefs.getBool("beta", false);
-  logMask = prefs.getUChar("logmask", MASTER_BUILD ? 1 : 7);
+  logLevel = prefs.getUChar("loglevel", MASTER_BUILD ? LOG_INFO : LOG_TRACE);
+  if (logLevel > LOG_TRACE) logLevel = LOG_INFO;
   config.interval = prefs.getUInt("interval", 30);
   config.discMin = prefs.getUInt("discmin", 30);
   prefs.end();
@@ -70,7 +71,7 @@ void saveConfig() {
   prefs.putBool("hadisc", config.discovery);
   prefs.putUChar("level", config.level);
   prefs.putBool("beta", config.betaUpdates);
-  prefs.putUChar("logmask", logMask);
+  prefs.putUChar("loglevel", logLevel);
   prefs.putUInt("interval", config.interval);
   prefs.putUInt("discmin", config.discMin);
   prefs.end();
@@ -153,7 +154,7 @@ void formatEntry(const SnifferLog::Entry &e, String &out) {
   out += '\n';
 }
 
-static void emit(uint32_t ms, SnifferLog::Type type, const uint8_t *data, uint8_t len) {
+static void emit(uint32_t ms, SnifferLog::Type type, const uint8_t *data, uint8_t len, bool keep) {
   static SnifferLog::Entry e;
   e.ms = ms;
   e.type = type;
@@ -162,18 +163,17 @@ static void emit(uint32_t ms, SnifferLog::Type type, const uint8_t *data, uint8_
   String text;
   formatEntry(e, text);
   Serial.print(text);
-  // Die Auswahl (logMask) bestimmt, was gespeichert wird; die Pause betrifft nur Frames und Rohdaten
-  uint8_t bit = type == SnifferLog::TEXT ? 1 : type == SnifferLog::FRAME ? 2 : 4;
-  if ((logMask & bit) && (!capturePaused || type == SnifferLog::TEXT)) logBuffer.add(ms, type, data, len);
+  // Der Loglevel bestimmt, was gespeichert wird; die Pause betrifft nur Frames und Rohdaten
+  if (keep && (!capturePaused || type == SnifferLog::TEXT)) logBuffer.add(ms, type, data, len);
 }
 
-void logMessage(const String &text) {
+void logMessage(const String &text, LogLevel level) {
   size_t len = text.length() > 255 ? 255 : text.length();
-  emit(millis(), SnifferLog::TEXT, (const uint8_t *)text.c_str(), len);
+  emit(millis(), SnifferLog::TEXT, (const uint8_t *)text.c_str(), len, level <= logLevel);
 }
 
 static void flushLine() {
-  if (lineLen) emit(lineStartMs, SnifferLog::RAW, line, lineLen);
+  if (lineLen) emit(lineStartMs, SnifferLog::RAW, line, lineLen, logLevel >= LOG_TRACE);
   lineLen = 0;
 }
 
@@ -198,7 +198,7 @@ static void emitFrame(const uint8_t *f, size_t n) {
   memcpy(d, f + 2, 9);  // Protokoll, Quelle, Ziel, Ctrl, Zaehler, Cmd
   d[9] = (n - 11) & 0xFF;
   d[10] = (n - 11) >> 8;
-  emit(millis(), SnifferLog::FRAME, d, sizeof(d));
+  emit(millis(), SnifferLog::FRAME, d, sizeof(d), logLevel >= LOG_DEBUG);
 }
 
 static void sniff() {

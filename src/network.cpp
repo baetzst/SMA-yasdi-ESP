@@ -51,13 +51,13 @@ static void reportWifi() {
   else if (reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
            reason == WIFI_REASON_HANDSHAKE_TIMEOUT)
     wifiError += ": Passwort pruefen";
-  logMessage("WLAN-Fehler " + wifiError);
+  logMessage("WLAN-Fehler " + wifiError, LOG_ERROR);
 }
 
 // bei mehreren Zugangspunkten (Mesh, Repeater) alle Kanaele pruefen und den staerksten nehmen
 static void connectWifi() {
   logMessage("WLAN: verbinde mit \"" + config.ssid + "\" (Passwort: " +
-             String(config.wifiPass.length()) + " Zeichen)");
+             String(config.wifiPass.length()) + " Zeichen)", LOG_DEBUG);
   WiFi.begin(config.ssid.c_str(), config.wifiPass.c_str());
 }
 
@@ -116,7 +116,7 @@ void networkBegin() {
     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     connectWifi();
   } else {
-    logMessage("WLAN: kein Netz eingetragen");
+    logMessage("WLAN: kein Netz eingetragen", LOG_WARN);
 #ifndef USE_ETH
     startAp();  // nichts konfiguriert: sofort
 #endif

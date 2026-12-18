@@ -181,7 +181,7 @@ static void handleStatusJson() {
     json += ",\"online\":" + jsonString(String(on));
   }
   json += ",\"used\":" + String((unsigned)(logBuffer.used() * 100 / LOG_SIZE));
-  json += ",\"mask\":" + String(logMask);
+  json += ",\"level\":" + String(logLevel);
   json += String(",\"paused\":") + (capturePaused ? "true" : "false");
   json += String(",\"stop\":") + (logBuffer.stopWhenFull ? "true" : "false") + "}";
   server.sendHeader("Cache-Control", "no-store");
@@ -597,12 +597,12 @@ $('full0').onclick=function(){post('/full?stop=0')};
 $('full1').onclick=function(){post('/full?stop=1')};
 $('clear').onclick=function(){post('/clear').then(function(){text='';all=[];allLen=0;$('out').textContent=''})};
 $('save').onclick=function(){var b=new Blob(['# SMA-Sniffer, Browser-Mitschnitt\n'].concat(all),{type:'text/plain'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='sma-sniffer-browser.log';a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},5000)};
-var lms=document.querySelectorAll('.lm'),lmBusy=0;
-lms.forEach(function(c){c.onchange=function(){var m=0;lms.forEach(function(x){if(x.checked)m|=+x.dataset.b});lmBusy=3;post('/logmask?m='+m)}});
+var lmBusy=0;
+$('lvl').onchange=function(){lmBusy=3;post('/loglevel?l='+this.value)};
 function poll(){
   fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
     $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Frames, Puffer '+s.used+' %, im Browser '+Math.round(allLen/1024)+' KiB'+(s.paused?', PAUSE':'');
-    if(lmBusy)lmBusy--;else lms.forEach(function(c){c.checked=(s.mask&+c.dataset.b)!=0});
+    if(lmBusy)lmBusy--;else $('lvl').value=s.level;
     $('pause').textContent=s.paused?'Fortsetzen':'Pause';
     $('full1').checked=s.stop;$('full0').checked=!s.stop;
     return fetch('/log/data?from='+pos,{cache:'no-store'});
@@ -628,12 +628,9 @@ static void handleLogPage() {
   String p;
   head(p, "/log");
   cardOpen(p, "Log");
-  p += "<p><b>Was geloggt wird</b><br>"
-       "<label><input type=\"checkbox\" class=\"lm\" data-b=\"1\">Meldungen</label> "
-       "<label><input type=\"checkbox\" class=\"lm\" data-b=\"2\">Frames (entschl&uuml;sselt)</label> "
-       "<label><input type=\"checkbox\" class=\"lm\" data-b=\"4\">Rohdaten (Hex)</label><br>"
-       "<small>Meldungen: Ger&auml;tesuche, Online/Offline, Update. Frames und Rohdaten belasten das Web-Interface, "
-       "im Master-Betrieb daher nur bei Bedarf einschalten.</small></p>"
+  p += "<p><b>Loglevel</b> <select id=\"lvl\"><option value=\"0\">Fehler</option><option value=\"1\">Warnung</option>"
+       "<option value=\"2\">Info</option><option value=\"3\">Debug (+ Frames)</option><option value=\"4\">Trace (+ Rohdaten)</option></select><br>"
+       "<small>Jede Stufe enth&auml;lt die darunter. Frames und Rohdaten belasten das Web-Interface, im Master-Betrieb nur bei Bedarf einschalten.</small></p>"
        "<p><button class=\"btn g\" id=\"pause\">Pause</button>"
        "<button class=\"btn g\" id=\"clear\">Leeren</button><a class=\"btn\" href=\"/log/download\">Herunterladen</a>"
        "<button class=\"btn g\" id=\"save\">Mitschnitt im Browser speichern</button></p>"
@@ -740,8 +737,9 @@ void webBegin() {
   server.on("/log", HTTP_GET, handleLogPage);
   server.on("/log/data", HTTP_GET, handleLogData);
   server.on("/log/download", HTTP_GET, handleDownload);
-  action("/logmask", [] {
-    logMask = server.arg("m").toInt() & 7;
+  action("/loglevel", [] {
+    long l = server.arg("l").toInt();
+    if (l >= LOG_ERROR && l <= LOG_TRACE) logLevel = l;
     saveConfig();
   });
   action("/pause", [] { capturePaused = !capturePaused; });
