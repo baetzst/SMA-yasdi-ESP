@@ -31,9 +31,10 @@ int main() {
   std::vector<SpotChan> s;
   assert(chanlistSpots(l.data(), l.size(), s));
   assert(s.size() == 4);
-  assert(!strcmp(s[0].name, "Pac") && s[0].publish && s[0].form == 1);
+  assert(!strcmp(s[0].name, "Pac") && spotWanted(s[0], 0) && s[0].form == 1);
   assert(!strcmp(s[1].name, "Uac") && s[1].form == 4);
-  assert(!strcmp(s[2].name, "E-Total") && !s[2].publish && s[2].kind == CH_COUNTER);
+  assert(!strcmp(s[2].name, "E-Total") && !spotWanted(s[2], 0) && spotWanted(s[2], 1) && spotWanted(s[2], 2) &&
+         s[2].lvl == 1 && s[2].kind == CH_COUNTER);
   // abgeschnittene Liste wird abgelehnt
   assert(!chanlistSpots(l.data(), l.size() - 3, s));
 

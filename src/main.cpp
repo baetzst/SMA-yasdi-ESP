@@ -24,7 +24,7 @@ void loadConfig() {
   config.wifiPass = prefs.getString("wifipass", "");
   config.webPass = prefs.getString("webpass", "");
   config.baud = prefs.getUInt("baud", 1200);
-  config.master = prefs.getBool("master", false);
+  config.master = MASTER_BUILD;
   config.rxPin = prefs.getInt("rx", RS485_RX_PIN);
   config.txPin = prefs.getInt("tx", RS485_TX_PIN);
   config.dePin = prefs.getInt("de", RS485_DE_PIN);
@@ -35,7 +35,8 @@ void loadConfig() {
   config.mqttPrefix = prefs.getString("mqpre", "sma");
   config.discPrefix = prefs.getString("mqdisc", "homeassistant");
   config.discovery = prefs.getBool("hadisc", true);
-  config.jsonTopic = prefs.getBool("json", false);
+  config.level = prefs.getUChar("level", 0);
+  config.betaUpdates = prefs.getBool("beta", false);
   config.interval = prefs.getUInt("interval", 30);
   prefs.end();
   // ungueltige Pins aus dem Speicher nie benutzen
@@ -53,7 +54,6 @@ void saveConfig() {
   prefs.putString("wifipass", config.wifiPass);
   prefs.putString("webpass", config.webPass);
   prefs.putUInt("baud", config.baud);
-  prefs.putBool("master", config.master);
   prefs.putInt("rx", config.rxPin);
   prefs.putInt("tx", config.txPin);
   prefs.putInt("de", config.dePin);
@@ -64,7 +64,8 @@ void saveConfig() {
   prefs.putString("mqpre", config.mqttPrefix);
   prefs.putString("mqdisc", config.discPrefix);
   prefs.putBool("hadisc", config.discovery);
-  prefs.putBool("json", config.jsonTopic);
+  prefs.putUChar("level", config.level);
+  prefs.putBool("beta", config.betaUpdates);
   prefs.putUInt("interval", config.interval);
   prefs.end();
 }
@@ -232,6 +233,7 @@ void setup() {
   networkBegin();
   masterBegin();
   mqttBegin();
+  updateBegin();
   webBegin();
 }
 
@@ -240,6 +242,7 @@ void loop() {
   networkLoop();
   masterLoop();
   mqttLoop();
+  updateLoop();
   webLoop();
   delay(1);
 }

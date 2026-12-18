@@ -3,15 +3,24 @@
 #include <Arduino.h>
 #include "logbuf.h"
 
-#define FW_VERSION "0.2.0-beta2"
+// Zwei getrennte Firmwares: Master (Standard) und Sniffer (nur mithoeren, -DSNIFFER_ONLY)
+#ifdef SNIFFER_ONLY
+#define MASTER_BUILD false
+#else
+#define MASTER_BUILD true
+#endif
+#ifndef BOARD_NAME
+#define BOARD_NAME "unbekannt"
+#endif
+
+#define FW_VERSION "0.3.0-beta1"
 
 struct Config {
   String ssid;
   String wifiPass;
   String webPass;  // leer = kein Login
   uint32_t baud = 1200;
-  // Betriebsart: false = nur mithoeren (Sniffer), true = Master (sendet auf den Bus)
-  bool master = false;
+  bool master = MASTER_BUILD;  // Master sendet auf den Bus, Sniffer (eigene Firmware) hoert nur mit
   int rxPin = RS485_RX_PIN, txPin = RS485_TX_PIN, dePin = RS485_DE_PIN;  // -1 = nicht benutzt
   String mqttHost;
   uint16_t mqttPort = 1883;
@@ -19,7 +28,8 @@ struct Config {
   String mqttPrefix = "sma";
   String discPrefix = "homeassistant";
   bool discovery = true;   // Home-Assistant-Discovery senden
-  bool jsonTopic = false;  // zusaetzlich ein JSON-Thema je Geraet
+  uint8_t level = 0;       // Kanalebene: 0 Benutzer, 1 Benutzer+Installateur, 2 alle Momentwerte
+  bool betaUpdates = false;  // auch Testversionen anbieten
   uint32_t interval = 30;  // Sekunden zwischen zwei Abfragerunden
 };
 
@@ -49,6 +59,18 @@ void masterRediscover();
 void masterReloadLists();  // alle Kanallisten verwerfen und neu vom Geraet laden
 String masterState();
 String devicesJson();
+// Firmware-Update von GitHub (update.cpp)
+void updateBegin();
+void updateLoop();
+void updateCheckNow();       // Pruefung im Hintergrund starten
+void updateInstall();        // gefundene Version installieren
+String updateJson();         // Stand fuer die Weboberflaeche
+bool updateAvailable();
+bool updateChecked();        // mindestens eine Pruefung erfolgreich
+String updateLatest();
+String updateReleaseUrl();
+bool updateTakeChanged();    // true, wenn sich das Ergebnis seit dem letzten Aufruf geaendert hat
+
 void mqttBegin();
 void mqttLoop();
 String mqttState();

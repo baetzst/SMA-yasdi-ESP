@@ -506,7 +506,7 @@ String devicesJson() {
     if (d.dt && d.vals.size() == d.dt->spots.size()) {
       for (size_t k = 0; k < d.vals.size(); k++) {
         const SpotChan &c = d.dt->spots[k];
-        if (!c.publish) continue;
+        if (!spotWanted(c, config.level)) continue;
         char buf[24];
         const char *unit = formatSpot(c, d.vals[k], buf, sizeof(buf));
         if (!first) j += ',';

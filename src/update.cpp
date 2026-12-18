@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Firmware-Update von GitHub: sucht die neueste Version in den Releases und installiert sie auf
+// Knopfdruck. Die Pruefung laeuft im Hintergrund (eigener Task), damit Bus und Weboberflaeche
+// nicht warten. Die Verbindung ist verschluesselt, das Zertifikat wird geprueft.
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <HTTPUpdate.h>
+#include <NetworkClientSecure.h>
+#include <time.h>
+#include "state.h"
+#include "version.h"
+
+static const char *RELEASES_URL = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases?per_page=6";
+static const char *ASSET_NAME = "firmware-" BOARD_NAME ".bin";
+
+enum { IDLE = 0, CHECKING = 1, INSTALLING = 2 };
+
+static SemaphoreHandle_t mtx;
+static volatile int state = IDLE;
+static volatile int progress = 0;
+static bool checked = false, available = false, changed = false;
+static String latest, assetUrl, pageUrl, errorText;
+static uint32_t nextAuto = 0;
+static bool armed = false;
+
+struct Lock {
+  Lock() { xSemaphoreTake(mtx, portMAX_DELAY); }
+  ~Lock() { xSemaphoreGive(mtx); }
+};
+
+static void waitForTime() {
+  // ohne richtige Uhrzeit schlaegt die Zertifikatspruefung fehl
+  for (int i = 0; i < 30 && time(nullptr) < 1700000000; i++) vTaskDelay(500 / portTICK_PERIOD_MS);
+}
+
+static void doCheck() {
+  waitForTime();
+  NetworkClientSecure client;
+  client.useBuiltinCACertBundle();
+  HTTPClient http;
+  http.setConnectTimeout(10000);
+  http.setTimeout(10000);
+  http.setUserAgent("SMA-ESP/" FW_VERSION);
+  String err, bestTag, bestUrl, bestPage;
+  bool ok = false;
+  if (!http.begin(client, RELEASES_URL)) {
+    err = "Verbindung nicht m\xC3\xB6glich";
+  } else {
+    http.addHeader("Accept", "application/vnd.github+json");
+    int code = http.GET();
+    if (code != 200) {
+      err = code > 0 ? "GitHub antwortet mit HTTP " + String(code) : "GitHub nicht erreichbar (" + HTTPClient::errorToString(code) + ")";
+    } else {
+      String body = http.getString();
+      JsonDocument filter;
+      filter[0]["tag_name"] = true;
+      filter[0]["draft"] = true;
+      filter[0]["prerelease"] = true;
+      filter[0]["html_url"] = true;
+      filter[0]["assets"][0]["name"] = true;
+      filter[0]["assets"][0]["browser_download_url"] = true;
+      JsonDocument doc;
+      if (deserializeJson(doc, body, DeserializationOption::Filter(filter))) {
+        err = "Antwort von GitHub nicht lesbar";
+      } else {
+        ok = true;
+        Version best;
+        for (JsonObject r : doc.as<JsonArray>()) {
+          if (r["draft"].as<bool>()) continue;
+          if (r["prerelease"].as<bool>() && !config.betaUpdates) continue;
+          Version v = parseVersion(r["tag_name"] | "");
+          if (!v.valid) continue;
+          String url;
+          for (JsonObject a : r["assets"].as<JsonArray>())
+            if (String(a["name"] | "") == ASSET_NAME) url = a["browser_download_url"] | "";
+          if (!url.length()) continue;
+          if (!best.valid || compareVersion(v, best) > 0) {
+            best = v;
+            bestTag = r["tag_name"] | "";
+            bestUrl = url;
+            bestPage = r["html_url"] | "";
+          }
+        }
+      }
+    }
+    http.end();
+  }
+  Lock l;
+  if (ok) {
+    if (bestTag.startsWith("v")) bestTag.remove(0, 1);
+    bool was = available;
+    String wasLatest = latest;
+    latest = bestTag;
+    assetUrl = bestUrl;
+    pageUrl = bestPage;
+    available = bestUrl.length() && compareVersion(parseVersion(bestTag.c_str()), parseVersion(FW_VERSION)) > 0;
+    errorText = bestUrl.length() ? "" : "Keine Version f\xC3\xBCr dieses Board gefunden";
+    if (!checked || was != available || wasLatest != latest) changed = true;
+    checked = true;
+  } else {
+    errorText = err;
+  }
+  state = IDLE;
+}
+
+static void doInstall() {
+  String url;
+  {
+    Lock l;
+    url = assetUrl;
+    progress = 0;
+  }
+  waitForTime();
+  NetworkClientSecure client;
+  client.useBuiltinCACertBundle();
+  httpUpdate.rebootOnUpdate(false);
+  httpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+  httpUpdate.onProgress([](int cur, int total) { progress = total > 0 ? (int)((int64_t)cur * 100 / total) : 0; });
+  logMessage("Update: lade " + url);
+  t_httpUpdate_return ret = httpUpdate.update(client, url);
+  if (ret == HTTP_UPDATE_OK) {
+    logMessage("Update: fertig, Neustart");
+    vTaskDelay(1500 / portTICK_PERIOD_MS);
+    ESP.restart();
+  }
+  Lock l;
+  errorText = "Update fehlgeschlagen: " + httpUpdate.getLastErrorString();
+  state = IDLE;
+}
+
+static void task(void *arg) {
+  if ((intptr_t)arg == INSTALLING) doInstall();
+  else doCheck();
+  vTaskDelete(nullptr);
+}
+
+static void start(int mode) {
+  if (state != IDLE || !networkOnline()) return;
+  state = mode;
+  if (xTaskCreate(task, "update", 12288, (void *)(intptr_t)mode, 1, nullptr) != pdPASS) state = IDLE;
+}
+
+void updateBegin() {
+  mtx = xSemaphoreCreateMutex();
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+}
+
+void updateLoop() {
+  if (!networkOnline()) {
+    armed = false;
+    return;
+  }
+  uint32_t now = millis();
+  if (!armed) {  // eine Minute nach dem Netzstart zum ersten Mal pruefen, danach einmal am Tag
+    armed = true;
+    nextAuto = now + 60000;
+  }
+  if (state == IDLE && (int32_t)(now - nextAuto) >= 0) {
+    nextAuto = now + 24UL * 3600 * 1000;
+    start(CHECKING);
+  }
+}
+
+void updateCheckNow() { start(CHECKING); }
+
+void updateInstall() {
+  bool ok;
+  {
+    Lock l;
+    ok = available && assetUrl.length();
+  }
+  if (ok) start(INSTALLING);
+}
+
+bool updateAvailable() {
+  Lock l;
+  return available;
+}
+bool updateChecked() {
+  Lock l;
+  return checked;
+}
+String updateLatest() {
+  Lock l;
+  return latest;
+}
+String updateReleaseUrl() {
+  Lock l;
+  return pageUrl;
+}
+bool updateTakeChanged() {
+  Lock l;
+  bool c = changed;
+  changed = false;
+  return c;
+}
+
+static String jsonStr(const String &in) {
+  String o = "\"";
+  for (size_t i = 0; i < in.length(); i++) {
+    char c = in[i];
+    if (c == '"' || c == '\\') o += '\\';
+    if ((uint8_t)c >= 0x20) o += c;
+  }
+  return o + "\"";
+}
+
+String updateJson() {
+  Lock l;
+  String j = "{\"state\":" + String((int)state) + ",\"progress\":" + String((int)progress);
+  j += ",\"installed\":" + jsonStr(FW_VERSION) + ",\"latest\":" + jsonStr(latest);
+  j += String(",\"checked\":") + (checked ? "true" : "false") + ",\"available\":" + (available ? "true" : "false");
+  j += ",\"error\":" + jsonStr(errorText) + ",\"page\":" + jsonStr(pageUrl);
+  j += String(",\"beta\":") + (config.betaUpdates ? "true" : "false") + ",\"board\":" + jsonStr(BOARD_NAME) + "}";
+  return j;
+}

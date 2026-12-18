@@ -64,9 +64,9 @@ static void head(String &p, const char *tab) {
   p += strcmp(tab, "/log") == 0 ? "<div class=\"wrap wide\">" : "<div class=\"wrap\">";
   p += "<nav><h1>SMA-ESP</h1>";
   navLink(p, "/", "Status", tab);
-  navLink(p, "/devices", "Ger\xC3\xA4te", tab);
+  if (config.master) navLink(p, "/devices", "Ger\xC3\xA4te", tab);
   navLink(p, "/settings", "Einstellungen", tab);
-  navLink(p, "/firmware", "Firmware", tab);
+  navLink(p, "/firmware", updateAvailable() ? "Firmware \xE2\x97\x8F" : "Firmware", tab);
   navLink(p, "/log", "Bus-Log", tab);
   p += "</nav>";
 }
@@ -184,7 +184,7 @@ static void handleStatusPage() {
   rowClose(p);
   cardClose(p);
   cardOpen(p, "RS485-Bus");
-  rowRO(p, "Betriebsart", config.master ? "Master (sendet auf den Bus)" : "Sniffer (nur mith&ouml;ren)");
+  rowRO(p, "Betriebsart", config.master ? "Master" : "Sniffer (nur mith&ouml;ren, sendet nichts)");
   rowRO(p, "Baudrate", String(config.baud) + " 8N1");
   rowRO(p, "Pins", "RX GPIO" + String(config.rxPin) + ", TX " + (config.master && config.txPin >= 0 ? "GPIO" + String(config.txPin) : String("-")) +
                        ", DE " + (config.dePin >= 0 ? "GPIO" + String(config.dePin) : String("-")));
@@ -310,21 +310,29 @@ static void handleSettings() {
   rowClose(p);
   cardClose(p);
   cardOpen(p, "RS485-Bus");
-  rowOpen(p, "Betriebsart");
-  p += String("<label><input type=\"radio\" name=\"mode\" value=\"sniffer\"") + (config.master ? "" : " checked") +
-       ">Sniffer (nur mith&ouml;ren)</label><br><label><input type=\"radio\" name=\"mode\" value=\"master\"" +
-       (config.master ? " checked" : "") + ">Master (fragt die Wechselrichter ab)</label>";
-  rowClose(p);
-  p += "<p><small>Im Master-Betrieb darf kein anderer Master (z.&nbsp;B. yasdi2mqtt) am Bus sein.</small></p>";
   rowOpen(p, "Baudrate");
-  p += "<input name=\"baud\" type=\"number\" min=\"300\" max=\"115200\" value=\"" + String(config.baud) + "\">";
+  p += "<select name=\"baud\">";
+  {
+    static const uint32_t rates[] = {1200, 2400, 4800, 9600, 19200};
+    bool known = false;
+    for (uint32_t r : rates) {
+      known |= r == config.baud;
+      p += String("<option value=\"") + r + "\"" + (r == config.baud ? " selected" : "") + ">" + r + (r == 1200 ? " (Standard)" : "") + "</option>";
+    }
+    if (!known) p += String("<option value=\"") + config.baud + "\" selected>" + config.baud + "</option>";
+  }
+  p += "</select>";
   rowClose(p);
+  p += "<p><small>Alle Ger&auml;te am Bus m&uuml;ssen dieselbe Rate haben. Die alten Sunny Boys laufen mit 1200 Baud.</small></p>";
   rowOpen(p, "RX-Pin (GPIO)");
   p += "<input name=\"rx\" type=\"number\" min=\"0\" max=\"39\" value=\"" + String(config.rxPin) + "\">";
   rowClose(p);
-  rowOpen(p, "TX-Pin (GPIO)");
-  p += "<input name=\"tx\" type=\"number\" min=\"-1\" max=\"39\" value=\"" + String(config.txPin) + "\">";
-  rowClose(p);
+  if (config.master) {
+    rowOpen(p, "TX-Pin (GPIO)");
+    p += "<input name=\"tx\" type=\"number\" min=\"-1\" max=\"39\" value=\"" + String(config.txPin) + "\">";
+    rowClose(p);
+  }
+  if (config.master) {
   rowOpen(p, "DE/RE-Pin (GPIO)");
   p += "<input name=\"de\" type=\"number\" min=\"-1\" max=\"39\" value=\"" + String(config.dePin) + "\">";
   rowClose(p);
@@ -333,7 +341,18 @@ static void handleSettings() {
   p += "<input name=\"interval\" type=\"number\" min=\"10\" max=\"3600\" value=\"" + String(config.interval) + "\">";
   rowClose(p);
   p += "<p><small>Sekunden zwischen zwei Abfragerunden. Eine Runde dauert bei 1200 Baud etwa 3 s je Ger&auml;t.</small></p>";
+  rowOpen(p, "Kan&auml;le");
+  p += "<select name=\"level\">";
+  static const char *levels[] = {"Nur Benutzerebene (Standard)", "Benutzer und Installateur", "Alle Momentwerte"};
+  for (int i = 0; i < 3; i++)
+    p += String("<option value=\"") + i + "\"" + (config.level == i ? " selected" : "") + ">" + levels[i] + "</option>";
+  p += "</select>";
+  rowClose(p);
+  p += "<p><small>Welche Werte gesendet werden. Die Werte der h&ouml;heren Ebenen (z.&nbsp;B. Temperaturen, Phasenstr&ouml;me) "
+       "erscheinen in Home Assistant als Diagnose.</small></p>";
+  }
   cardClose(p);
+  if (config.master) {
   cardOpen(p, "MQTT");
   rowOpen(p, "Server");
   p += "<input name=\"mqhost\" maxlength=\"64\" placeholder=\"leer = kein MQTT\" value=\"" + esc(config.mqttHost) + "\">";
@@ -358,12 +377,9 @@ static void handleSettings() {
   rowOpen(p, "Discovery-Pr&auml;fix");
   p += "<input name=\"mqdisc\" maxlength=\"32\" value=\"" + esc(config.discPrefix) + "\">";
   rowClose(p);
-  rowOpen(p, "");
-  p += String("<label><input type=\"checkbox\" name=\"json\" value=\"1\"") + (config.jsonTopic ? " checked" : "") +
-       ">zus&auml;tzlich ein JSON-Thema je Ger&auml;t</label>";
-  rowClose(p);
   p += "<p><small>Themen: <code>Pr&auml;fix/Seriennummer/Kanal</code>, Verf&uuml;gbarkeit unter <code>Pr&auml;fix/Seriennummer/status</code>.</small></p>";
   cardClose(p);
+  }
   cardOpen(p, "Sicherheit");
   rowOpen(p, "Web-Passwort");
   p += String("<input name=\"webpass\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\" placeholder=\"") +
@@ -391,12 +407,11 @@ static void handleSave() {
   if (server.arg("wifipass").length() || ssid != config.ssid) config.wifiPass = server.arg("wifipass");
   config.ssid = ssid;
   long baud = server.arg("baud").toInt();
-  if (baud >= 300 && baud <= 115200) config.baud = baud;
-  bool master = server.arg("mode") == "master";
-  int rx = server.arg("rx").toInt(), tx = server.arg("tx").length() ? server.arg("tx").toInt() : -1,
-      de = server.arg("de").length() ? server.arg("de").toInt() : -1;
+  if (baud >= 300 && baud <= 115200) config.baud = baud;  // aus der Auswahlliste, der Zahlenbereich genuegt als Pruefung
+  int rx = server.arg("rx").toInt(), tx = server.arg("tx").length() ? server.arg("tx").toInt() : config.txPin,
+      de = server.arg("de").length() ? server.arg("de").toInt() : config.dePin;
   String err = validatePins(rx, tx, de);
-  if (!err.length() && master && tx < 0) err = "Im Master-Betrieb wird ein TX-Pin gebraucht";
+  if (!err.length() && config.master && tx < 0) err = "Im Master-Betrieb wird ein TX-Pin gebraucht";
   if (err.length()) {
     String p;
     head(p, "/settings");
@@ -404,7 +419,6 @@ static void handleSave() {
     sendPage(p);
     return;
   }
-  config.master = master;
   config.rxPin = rx;
   config.txPin = tx;
   config.dePin = de;
@@ -424,7 +438,8 @@ static void handleSave() {
   disc.trim();
   if (disc.length()) config.discPrefix = disc;
   config.discovery = server.arg("hadisc") == "1";
-  config.jsonTopic = server.arg("json") == "1";
+  long level = server.arg("level").length() ? server.arg("level").toInt() : config.level;
+  if (level >= 0 && level <= 2) config.level = level;
   if (server.arg("nowebpass") == "1") config.webPass = "";
   else if (server.arg("webpass").length()) config.webPass = server.arg("webpass");
   saveConfig();
@@ -437,8 +452,48 @@ static void handleFirmware() {
   if (!authorized()) return;
   String p;
   head(p, "/firmware");
-  cardOpen(p, "Firmware");
+  cardOpen(p, "Update von GitHub");
   rowRO(p, "Installierte Version", FW_VERSION);
+  rowRO(p, "Neueste Version", "", "u_latest");
+  rowOpen(p, "Board");
+  p += String("<input disabled value=\"") + BOARD_NAME + "\">";
+  rowClose(p);
+  rowOpen(p, "");
+  p += String("<label><input type=\"checkbox\" id=\"u_beta\"") + (config.betaUpdates ? " checked" : "") + ">auch Testversionen (beta) anbieten</label>";
+  rowClose(p);
+  p += "<div id=\"u_msg\"></div>"
+       "<div id=\"u_pb\" class=\"bar\" style=\"display:none;margin-bottom:1rem\"><i id=\"u_pi\" style=\"width:0\"></i><span id=\"u_pt\"></span></div>"
+       "<button class=\"btn g\" id=\"u_check\">Jetzt pr&uuml;fen</button>"
+       "<button class=\"btn\" id=\"u_go\" style=\"display:none\">Installieren</button>";
+  cardClose(p);
+  p += R"JS(<script>
+var U=function(i){return document.getElementById(i)};
+function umsg(k,t){U('u_msg').innerHTML='<div class="alert '+k+'">'+t+'</div>'}
+function ustate(){
+  fetch('/update.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
+    U('u_latest').value=d.latest||'-';
+    U('u_go').style.display='none';U('u_check').disabled=d.state!=0;
+    U('u_pb').style.display=d.state==2?'block':'none';
+    if(d.state==1){umsg('wa','Pr\u00fcfe bei GitHub \u2026')}
+    else if(d.state==2){U('u_pi').style.width=d.progress+'%';U('u_pt').textContent=d.progress+'%';umsg('wa','Lade und installiere die neue Firmware, bitte nicht ausschalten \u2026')}
+    else if(d.error){umsg('er',d.error)}
+    else if(d.checked&&d.available){umsg('wa','Neue Version '+d.latest+' verf\u00fcgbar.'+(d.page?' <a href="'+d.page+'" target="_blank" rel="noopener">Release-Seite</a>':''));U('u_go').style.display='inline-block'}
+    else if(d.checked){umsg('ok','Die Firmware ist aktuell.')}
+    else{umsg('wa','Noch keine Pr\u00fcfung.')}
+    if(d.state!=0)setTimeout(ustate,1000);
+  }).catch(function(){
+    // beim Installieren startet der ESP neu
+    umsg('wa','Neustart \u2026');
+    setTimeout(function w(){fetch('/',{cache:'no-store'}).then(function(){location.href='/'}).catch(function(){setTimeout(w,2000)})},6000);
+  });
+}
+function ucheck(){fetch('/update/check',{method:'POST'}).then(function(){setTimeout(ustate,300)})}
+U('u_check').onclick=ucheck;
+U('u_go').onclick=function(){if(confirm('Firmware jetzt installieren? Das Ger\u00e4t startet danach neu.'))fetch('/update/install',{method:'POST'}).then(function(){setTimeout(ustate,500)})};
+U('u_beta').onchange=function(){fetch('/update/beta?on='+(U('u_beta').checked?1:0),{method:'POST'}).then(ucheck)};
+ucheck();
+</script>)JS";
+  cardOpen(p, "Firmware-Datei hochladen");
   rowRO(p, "Build", String(__DATE__) + " " + __TIME__);
   rowOpen(p, "Update-Datei");
   p += "<input type=\"file\" id=\"f\" accept=\".bin\">";
@@ -622,6 +677,17 @@ void webBegin() {
     restartAt = millis() + 1500;
   });
   server.on("/firmware", HTTP_GET, handleFirmware);
+  server.on("/update.json", HTTP_GET, [] {
+    if (!authorized()) return;
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", updateJson());
+  });
+  action("/update/check", [] { updateCheckNow(); });
+  action("/update/install", [] { updateInstall(); });
+  action("/update/beta", [] {
+    config.betaUpdates = server.arg("on") == "1";
+    saveConfig();
+  });
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpload);
   server.on("/log", HTTP_GET, handleLogPage);
   server.on("/log/data", HTTP_GET, handleLogData);

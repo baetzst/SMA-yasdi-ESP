@@ -3,7 +3,7 @@
 """Liest YASDI-Kanallisten-Caches (devices/<Typ>.bin).
 
 Aufruf: parse_channels.py [--all] datei.bin ...
-Ohne --all werden nur die Kanaele gezeigt, die yasdi2mqtt auf Benutzerebene sendet.
+Ohne --all werden nur die Kanaele gezeigt, die auf Benutzerebene gesendet werden.
 """
 import struct
 import sys

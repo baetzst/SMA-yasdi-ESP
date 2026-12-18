@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// MQTT-Ausgabe: je Wert ein retained Thema (gut fuer ioBroker), optional ein JSON-Thema je Geraet
-// und Home-Assistant-Discovery. Die Werte liefert master.cpp.
+// MQTT-Ausgabe: je Wert ein retained Thema (gut fuer ioBroker) und Home-Assistant-Discovery.
+// Dazu der Firmware-Stand (installiert, neueste, Update verfuegbar). Die Werte liefert master.cpp.
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <time.h>
@@ -23,7 +23,7 @@ static String jsonEsc(const String &in) {
   return o;
 }
 
-static bool enabled() { return config.master && config.mqttHost.length(); }
+static bool enabled() { return config.mqttHost.length() > 0; }
 
 void mqttBegin() {
   if (!enabled()) return;
@@ -33,7 +33,6 @@ void mqttBegin() {
 }
 
 String mqttState() {
-  if (!config.master) return "aus (Sniffer)";
   if (!config.mqttHost.length()) return "nicht eingerichtet";
   if (mqtt.connected()) return "verbunden mit " + config.mqttHost + ":" + config.mqttPort;
   return lastError;
@@ -57,6 +56,7 @@ static bool connectBroker() {
     d.pubStatus = true;
     d.pubValues = d.vals.size() > 0;
   }
+  fwPending = true;
   logMessage("MQTT: verbunden mit " + config.mqttHost);
   return true;
 }
@@ -69,9 +69,13 @@ static void publishDiscovery(Device &d) {
   String avty = ",\"avty\":[{\"t\":\"" + config.mqttPrefix + "/status\"},{\"t\":\"" + base(d) +
                 "/status\"}],\"avty_mode\":\"all\"";
   for (const SpotChan &c : d.dt->spots) {
-    if (!c.publish) continue;
     char slug[40];
     slugify(c.name, slug, sizeof(slug));
+    String topic = config.discPrefix + "/sensor/sma_" + sn + "/" + slug + "/config";
+    if (!spotWanted(c, config.level)) {  // Kanal ist (nicht mehr) gewaehlt: Entitaet in HA entfernen
+      mqtt.publish(topic.c_str(), "", true);
+      continue;
+    }
     OutUnit u = outUnit(c.unit);
     double g = (c.kind == CH_ANALOG || c.kind == CH_COUNTER) ? fabs((double)c.gain) * u.scale : 1;
     String p = "{\"name\":\"" + jsonEsc(c.name) + "\",\"uniq_id\":\"sma_" + sn + "_" + slug + "\",\"stat_t\":\"" +
@@ -80,35 +84,44 @@ static void publishDiscovery(Device &d) {
     if (u.deviceClass[0]) p += String(",\"dev_cla\":\"") + u.deviceClass + "\"";
     if (u.stateClass[0]) p += String(",\"stat_cla\":\"") + u.stateClass + "\"";
     if (c.kind == CH_ANALOG || c.kind == CH_COUNTER) p += ",\"sug_dsp_prc\":" + String(decimalsFor(g));
+    if (c.lvl > 0 && !c.eTag) p += ",\"ent_cat\":\"diagnostic\"";  // Werte der hoeheren Ebenen: Diagnose
     p += "," + dev + "}";
-    String topic = config.discPrefix + "/sensor/sma_" + sn + "/" + slug + "/config";
     mqtt.publish(topic.c_str(), p.c_str(), true);
   }
 }
 
 static void publishValues(Device &d) {
   if (!d.dt || d.vals.size() != d.dt->spots.size()) return;
-  String json;
-  if (config.jsonTopic) json = "{\"sn\":" + String(d.serial) + ",\"type\":\"" + jsonEsc(d.type) + "\",\"time\":" + String((uint32_t)time(nullptr)) + ",\"values\":{";
-  bool first = true;
   for (size_t i = 0; i < d.vals.size(); i++) {
     const SpotChan &c = d.dt->spots[i];
-    if (!c.publish) continue;
+    if (!spotWanted(c, config.level)) continue;
     char buf[24], slug[40];
     formatSpot(c, d.vals[i], buf, sizeof(buf));
     slugify(c.name, slug, sizeof(slug));
     String topic = base(d) + "/" + slug;
     mqtt.publish(topic.c_str(), buf, true);
-    if (config.jsonTopic) {
-      if (!first) json += ',';
-      json += String("\"") + jsonEsc(c.name) + "\":" + buf;
-    }
-    first = false;
   }
-  if (config.jsonTopic) {
-    json += "}}";
-    String topic = base(d) + "/state";
-    mqtt.publish(topic.c_str(), json.c_str(), true);
+}
+
+// ---------------------------------------------------------------- Firmware-Stand
+static String espId() { return String((uint32_t)(ESP.getEfuseMac() >> 16), HEX); }
+static bool fwPending = false;
+
+static void publishFirmware() {
+  String latest = updateChecked() ? updateLatest() : String(FW_VERSION);
+  String pre = config.mqttPrefix + "/firmware";
+  mqtt.publish((pre + "/installed").c_str(), FW_VERSION, true);
+  mqtt.publish((pre + "/latest").c_str(), latest.c_str(), true);
+  if (updateChecked()) mqtt.publish((pre + "/status").c_str(), updateAvailable() ? "update verf\xC3\xBC" "gbar" : "aktuell", true);
+  String st = "{\"installed_version\":\"" + jsonEsc(FW_VERSION) + "\",\"latest_version\":\"" + jsonEsc(latest) +
+              "\",\"release_url\":\"" + jsonEsc(updateReleaseUrl()) + "\"}";
+  mqtt.publish((pre + "/state").c_str(), st.c_str(), true);
+  if (config.discovery) {
+    String id = "sma_esp_" + espId();
+    String p = "{\"name\":\"Firmware\",\"uniq_id\":\"" + id + "_fw\",\"stat_t\":\"" + pre + "/state\",\"avty_t\":\"" +
+               config.mqttPrefix + "/status\",\"dev_cla\":\"firmware\",\"dev\":{\"ids\":[\"" + id +
+               "\"],\"name\":\"SMA-ESP\",\"mf\":\"baetzst\",\"mdl\":\"" BOARD_NAME "\",\"sw\":\"" FW_VERSION "\"}}";
+    mqtt.publish((config.discPrefix + "/update/" + id + "/config").c_str(), p.c_str(), true);
   }
 }
 
@@ -126,6 +139,12 @@ void mqttLoop() {
     return;
   }
   mqtt.loop();
+  if (updateTakeChanged()) fwPending = true;
+  if (fwPending) {
+    fwPending = false;
+    publishFirmware();
+    return;
+  }
   // je Durchlauf ein Geraet bedienen, damit der Master nicht ausgebremst wird
   for (Device &d : devices) {
     if (d.pubStatus) {

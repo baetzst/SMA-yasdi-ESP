@@ -40,7 +40,7 @@ int main() {
       }
   assert(found == 2);
 
-  // Gesendete Rahmen gegen Mitschnitte vom Bus (Master = yasdi2mqtt)
+  // Gesendete Rahmen gegen Mitschnitte vom Bus (vorhandener Master)
   struct Case {
     uint16_t src, dst;
     uint8_t ctrl, cnt, cmd;

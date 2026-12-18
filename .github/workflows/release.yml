@@ -1,0 +1,43 @@
+name: release
+# Ein Tag vX.Y.Z oder vX.Y.Z-betaN baut alle Boards und legt ein Release mit
+# firmware-<board>.bin an. Die ESP laden diese Dateien beim Update von GitHub.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        env: [esp32dev, esp32c3-supermini, wt32-eth01, esp32dev-sniffer]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: |
+          grep -q "FW_VERSION \"${GITHUB_REF_NAME#v}\"" src/state.h || { echo "Tag passt nicht zu FW_VERSION in src/state.h"; exit 1; }
+      - run: pio run -e ${{ matrix.env }}
+      - run: cp .pio/build/${{ matrix.env }}/firmware.bin firmware-${{ matrix.env }}.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.env }}
+          path: firmware-${{ matrix.env }}.bin
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" dist/*.bin --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes $flags

@@ -1,7 +1,6 @@
 # SMA-yasdi-ESP
 
-SMA-Wechselrichter mit RS485 (SMA-Net / YASDI-Protokoll) direkt mit einem ESP32 nach MQTT
-bringen, als Ersatz fuer [yasdi2mqtt](https://github.com/pkwagner/yasdi2mqtt).
+SMA-Wechselrichter mit RS485 (SMA-Net / YASDI-Protokoll) direkt mit einem ESP32 nach MQTT bringen.
 
 ## Ziele
 - Geraete selbst finden, keine Angabe der Anzahl
@@ -9,27 +8,30 @@ bringen, als Ersatz fuer [yasdi2mqtt](https://github.com/pkwagner/yasdi2mqtt).
 - MQTT so, dass Home Assistant die Sensoren selbst anlegt (Discovery) und ioBroker je Wert
   einen Datenpunkt bekommt
 
-## Stand
-Zwei Betriebsarten, umschaltbar in den Einstellungen:
-- **Sniffer** (Standard): sendet nichts, laeuft parallel zu einem anderen Master.
-- **Master** (`0.2.0-beta`, noch nicht auf Hardware getestet): sucht die Geraete, holt die
-  Kanallisten (einmal je Geraetetyp, bei 1200 Baud einige Minuten, danach aus dem Flash),
-  fragt alle `Abfrage alle` Sekunden die Momentwerte ab und sendet sie per MQTT.
-  **Es darf nur ein Master am Bus sein**, yasdi2mqtt muss gestoppt sein.
-  Passt die Laenge einer Antwort zweimal hintereinander nicht zur gespeicherten Kanalliste
+## Stand (0.3.0-beta, noch nicht auf Hardware getestet)
+Der **Master** sucht die Geraete, holt die Kanallisten (einmal je Geraetetyp, bei 1200 Baud einige
+Minuten, danach aus dem Flash), fragt alle `Abfrage alle` Sekunden die Momentwerte ab und sendet sie
+per MQTT. **Es darf nur ein Master am Bus sein.**
+- Passt die Laenge einer Antwort zweimal hintereinander nicht zur gespeicherten Kanalliste
   (z. B. anderer Softwarestand bei gleichem Typnamen), wird die Liste verworfen und neu geladen.
   Im Reiter Geraete geht das auch von Hand ("Kanallisten neu laden").
-  Geraete, die nachts nicht antworten, gelten als offline und werden alle 2 Minuten
-  erneut versucht, alle 30 Minuten wird neu gesucht.
+- Geraete, die nachts nicht antworten, gelten als offline und werden alle 2 Minuten erneut
+  versucht, alle 30 Minuten wird neu gesucht. Neue Geraete werden dabei automatisch gefunden.
+- Kanalebene einstellbar: nur Benutzerebene (Standard), Benutzer und Installateur, oder alle
+  Momentwerte. Werte der hoeheren Ebenen erscheinen in Home Assistant als Diagnose.
+
+Es gibt zwei Firmwares: den **Master** (Standard) und einen reinen **Sniffer** (`esp32dev-sniffer`),
+der nichts sendet und nur den Busverkehr mitschreibt (Bus-Log). Der Sniffer ist eine eigene Datei
+und wird bei Bedarf separat geflasht.
 
 ## MQTT
 - `<Praefix>/<Seriennummer>/<Kanal>` je Wert, retained (Standardpraefix `sma`), z. B. `sma/123456789/Pac`
 - `<Praefix>/<Seriennummer>/status` `online`/`offline` je Geraet, `<Praefix>/status` fuer den ESP (Last Will)
-- optional `<Praefix>/<Seriennummer>/state` als JSON mit allen Werten
-- Home-Assistant-Discovery unter `homeassistant/sensor/...`: je Wechselrichter ein Geraet mit
-  allen Werten, mit Einheit, `device_class` und `state_class` (Energie-Dashboard geeignet)
-- Einheiten sind vereinheitlicht (mA wird zu A, `grdC` zu C), Werte sind auf sinnvolle
-  Stellen gerundet. Es werden dieselben Kanaele wie bei yasdi2mqtt gesendet (Benutzerebene).
+- `<Praefix>/firmware/installed`, `…/latest`, `…/status` (`aktuell` oder `update verfügbar`)
+- Home-Assistant-Discovery unter `homeassistant/...`: je Wechselrichter ein Geraet mit allen Werten,
+  mit Einheit, `device_class` und `state_class` (Energie-Dashboard geeignet), dazu eine
+  Update-Entitaet fuer die Firmware des ESP
+- Einheiten sind vereinheitlicht (mA wird zu A, `grdC` zu C), Werte sind auf sinnvolle Stellen gerundet
 
 ## Weboberflaeche
 Kommt keine WLAN-Verbindung zustande (beim WT32-ETH01: und steckt kein LAN-Kabel),
@@ -39,9 +41,13 @@ oder seiner IP erreichbar.
 
 - **Status:** Version, Netzwerk, Bus-Zaehler
 - **Geraete:** gefundene Wechselrichter mit allen Werten, Online-Status, neue Suche
-- **Einstellungen:** WLAN mit Netzsuche, Betriebsart, Baudrate, RX/TX/DE-Pins, Abfrageintervall,
-  MQTT, optionales Web-Passwort (Benutzer `admin`), Neustart, Werkseinstellungen
-- **Firmware:** Update mit `firmware.bin` aus dem GitHub-Actions-Artefakt
+- **Einstellungen:** WLAN mit Netzsuche, Baudrate (Standard 1200), RX/TX/DE-Pins, Abfrageintervall,
+  Kanalebene, MQTT, optionales Web-Passwort (Benutzer `admin`), Neustart, Werkseinstellungen
+- **Firmware:** Der ESP prueft nach dem Start, einmal taeglich und beim Oeffnen des Reiters bei
+  GitHub, ob es eine neuere Version gibt (Hinweis im Reiter und als Punkt in der Navigation,
+  zusaetzlich per MQTT). "Installieren" laedt die Datei fuer das eigene Board aus den Releases und
+  startet neu. Testversionen (beta) werden nur angeboten, wenn das Haekchen gesetzt ist.
+  Die Verbindung ist verschluesselt, das Zertifikat wird geprueft. Eine Datei hochladen geht weiterhin.
 - **Bus-Log:** Live-Ansicht, Pause, Leeren, Download (Puffer 64 KiB im RAM).
   "Wenn Speicher voll: Anhalten" behaelt den Anfang einer Aufzeichnung, z. B. die Geraetesuche
 
@@ -60,15 +66,24 @@ Web-Passwort vergessen: Flash loeschen (`pio run -t erase`) und neu flashen.
 | GND | GND | GND | GND |
 
 Das sind die Standardwerte je Board, alle Pins sind in den Einstellungen aenderbar (`-1` = nicht benutzt).
-A, B und GND des Busses parallel zum vorhandenen Adapter anschliessen. Im Sniffer-Betrieb bleibt TX
-unbeschaltet. Das Modul muss die Senderichtung selbst umschalten (Automatik), sonst DE/RE-Pin einstellen.
+A, B und GND an den Bus anschliessen. Beim Sniffer bleibt TX unbeschaltet. Das Modul muss die Senderichtung selbst umschalten (Automatik), sonst DE/RE-Pin einstellen.
 
-## Bauen und aufzeichnen
+## Bauen und flashen
 
     pio run -e esp32dev -t upload
-Dann im Reiter Bus-Log bei "Wenn Speicher voll" "Anhalten" waehlen, das Log leeren, yasdi2mqtt neu starten
-(damit die Geraetesuche dabei ist) und nach ein paar Minuten das Log herunterladen.
-Kommen Bytes, aber keine Zeile mit `->`: A und B tauschen.
+
+Boards: `esp32dev`, `esp32c3-supermini`, `wt32-eth01`, dazu `esp32dev-sniffer`.
+Die Partitionierung (`partitions.csv`, zwei App-Partitionen mit je 1,75 MB, 448 KB fuer die
+Kanallisten) aendert sich nur beim Flashen per USB. Ein Wechsel auf eine Version mit anderer
+Partitionierung geht deshalb nicht per Update. Ab `0.3.0-beta1` bleibt sie gleich.
+
+Releases entstehen, wenn ein Tag `vX.Y.Z` oder `vX.Y.Z-betaN` gepusht wird. Der Workflow baut alle
+Boards und haengt `firmware-<board>.bin` an das Release. Tags mit Zusatz (`-beta1`) sind Vorabversionen.
+
+## Aufzeichnen mit dem Sniffer
+Die Sniffer-Firmware flashen. Dann im Reiter Bus-Log bei "Wenn Speicher voll" "Anhalten" waehlen,
+das Log leeren, einen Master neu starten (damit die Geraetesuche dabei ist) und nach ein paar Minuten
+das Log herunterladen. Kommen Bytes, aber keine Zeile mit `->`: A und B tauschen.
 Kommt gar nichts: pruefen, ob am Modul RXD und TXD anders herum bezeichnet sind.
 
 ## Werkzeuge

@@ -22,7 +22,8 @@ struct SpotChan {
   float offset;
   uint8_t form;     // 0 Byte, 1 Word, 2 Dword, 4 Float
   uint8_t kind;     // CH_ANALOG, CH_COUNTER, CH_DIGITAL oder CH_STATUS
-  bool publish;     // Benutzerebene (wie yasdi2mqtt)
+  uint8_t lvl;      // Lesestufe: 0 Benutzer, 1 Installateur, 2 Service
+  bool eTag;        // Tagesertrag, wird immer gesendet
 };
 
 static inline void chanText(char *dst, const uint8_t *src, size_t n) {
@@ -87,12 +88,17 @@ static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotC
       if (ntype & 0x08) return false;  // Wertefeld: Aufbau unbekannt, dann Offsets unsicher
       c.form = ntype & 0x07;
       if (!spotWidth(c.form)) return false;
-      c.publish = !(level & 0x00F0) || !strcmp(c.name, "E-Tag");
+      c.lvl = (level >> 4) & 0x0F;
+      c.eTag = !strcmp(c.name, "E-Tag");
       out.push_back(c);
     }
   }
   return true;
 }
+
+// Wird der Kanal bei der eingestellten Ebene gesendet? level: 0 nur Benutzer,
+// 1 Benutzer und Installateur, 2 und mehr alle Momentwerte
+static inline bool spotWanted(const SpotChan &c, int level) { return c.eTag || level >= 2 || c.lvl <= level; }
 
 // Kopf der Antwort auf GET_DATA mit Maske 090F: Maske(2) Index(1) Anzahl(2) Zeit(4) Zeitbasis(4)
 static const size_t SPOT_HEADER = 13;

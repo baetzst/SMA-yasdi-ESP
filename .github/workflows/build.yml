@@ -1,23 +1,28 @@
 name: build
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # bei jedem Push nur das DevKit, alle drei Boards nur bei manuellem Start
-        env: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["esp32dev","esp32c3-supermini","wt32-eth01"]' || '["esp32dev"]') }}
+        # bei jedem Push nur das DevKit, alle Boards nur bei manuellem Start
+        env: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["esp32dev","esp32c3-supermini","wt32-eth01","esp32dev-sniffer"]' || '["esp32dev"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install platformio
-      - run: g++ -Wall -Wextra -Iinclude test/test_smanet.cpp -o /tmp/t && /tmp/t
-      - run: g++ -Wall -Wextra -Iinclude test/test_logbuf.cpp -o /tmp/l && /tmp/l
+      - run: |
+          for t in smanet chanlist logbuf version; do
+            g++ -Wall -Wextra -Iinclude test/test_$t.cpp -o /tmp/t_$t && /tmp/t_$t
+          done
       - run: pio run -e ${{ matrix.env }}
       - uses: actions/upload-artifact@v4
         with:
-          name: sniffer-${{ matrix.env }}
-          path: .pio/build/${{ matrix.env }}/*.bin
+          name: firmware-${{ matrix.env }}
+          path: .pio/build/${{ matrix.env }}/firmware.bin

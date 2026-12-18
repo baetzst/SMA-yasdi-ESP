@@ -30,8 +30,9 @@ analog: Einheit (8) + Faktor (float) + Offset (float); digital: 2 x 16 Byte;
 Zaehler: Einheit (8) + Faktor (float); Status: Laenge (2) + Texte.
 Die Cache-Datei von YASDI hat davor ein Versionsbyte (10).
 
-yasdi2mqtt sendet die Momentanwerte (cType 0x0800, ohne Testbit 0x2000), deren
-Lese-Level (`Level & 0x00F0`) 0 ist. Bei allen sechs Testgeraeten stimmen die Namen.
+Momentwerte haben cType 0x0800 (ohne Testbit 0x2000). Die Lesestufe steht in `Level & 0x00F0`:
+0 = Benutzer, 0x10 = Installateur, 0x20 = Service. Bei den Testgeraeten sind je Typ etwa die Haelfte
+der Momentwerte auf Stufe 0, der Rest auf Stufe 1 und 2 (z. B. Temperaturen, Phasenstroeme).
 
 ## Am Bus bestaetigt (Mitschnitt mit dem Sniffer, 6 Geraete, 5 Typen, ca. 6 Minuten)
 534 von 535 Rahmen hatten eine gueltige Pruefsumme (beim letzten fehlt der Rest, weil der 64-KiB-Puffer nach knapp 6 Minuten voll war).
@@ -39,7 +40,7 @@ Verdrahtung, 1200 Baud und die Maskierung (7D + Byte XOR 20 auch fuer 11 und 13)
 
 Ctrl: 0x80 = Broadcast-Anfrage, 0x00 = Anfrage an ein Geraet, 0x40 = Antwort.
 
-### Geraetesuche (yasdi2mqtt, ca. 19 s bei 6 Geraeten)
+### Geraetesuche (vorhandener Master, ca. 19 s bei 6 Geraeten)
 1. Master (Adresse 0) sendet Broadcast `GET_NET_START` (Cmd 6). Jedes Geraet antwortet mit
    Seriennummer (LE32) + Typ (8 Zeichen, z. B. `WR33-008`).
 2. Fuer jedes Geraet ein `CFG_NETADR` (Cmd 3) mit Seriennummer + Adresse (LE16), das Geraet bestaetigt.
