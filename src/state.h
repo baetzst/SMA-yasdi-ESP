@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta6"
+#define FW_VERSION "0.3.0-beta7"
 
 struct Config {
   String ssid;
@@ -33,7 +33,14 @@ struct Config {
   uint32_t interval = 30;  // Sekunden zwischen zwei Abfragerunden
 };
 
-typedef LogBuffer<65536> SnifferLog;
+// Der Sniffer braucht Platz fuer Mitschnitte. Der Master zeichnet normalerweise nicht auf; dort bleibt
+// der RAM frei, weil der TLS-Aufbau fuer das Update einen grossen zusammenhaengenden Block braucht.
+#ifdef SNIFFER_ONLY
+#define LOG_SIZE 65536
+#else
+#define LOG_SIZE 16384
+#endif
+typedef LogBuffer<LOG_SIZE> SnifferLog;
 
 extern Config config;
 extern SnifferLog logBuffer;

@@ -42,6 +42,7 @@ static String connectError(NetworkClientSecure &client, int code) {
   int tls = client.lastError(buf, sizeof(buf));
   if (time(nullptr) < 1700000000) why = "keine Uhrzeit (NTP nicht erreichbar), Zertifikatspr\xC3\xBC" "fung nicht m\xC3\xB6glich";
   else if (!WiFi.hostByName("api.github.com", ip)) why = "DNS-Aufl\xC3\xB6sung von api.github.com fehlgeschlagen";
+  else if (tls == -141) why = "zu wenig Speicher f\xC3\xBCr TLS (" + String(ESP.getMaxAllocHeap()) + " B am St\xC3\xBC" "ck)";
   else if (tls) why = "TLS-Fehler " + String(tls) + (buf[0] ? String(" (") + buf + ")" : String(""));
   else if (ESP.getMaxAllocHeap() < 50000) why = "zu wenig freier Speicher (" + String(ESP.getMaxAllocHeap()) + " B am St\xC3\xBC" "ck)";
   else why = "TCP-Verbindung zu " + ip.toString() + ":443 abgelehnt oder blockiert";
@@ -52,7 +53,7 @@ static String connectError(NetworkClientSecure &client, int code) {
 
 static void doCheck() {
   waitForTime();
-  logMessage("Update: Pr\xC3\xBCfung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6\xC3\x9Fter Block " + String(ESP.getMaxAllocHeap()) + " B");
+  logMessage("Update: Pr\xC3\xBC" "fung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6" "\xC3\x9F" "ter Block " + String(ESP.getMaxAllocHeap()) + " B");
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;

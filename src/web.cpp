@@ -180,7 +180,7 @@ static void handleStatusJson() {
     json += ",\"found\":" + jsonString(String((unsigned)devices.size()));
     json += ",\"online\":" + jsonString(String(on));
   }
-  json += ",\"used\":" + String((unsigned)(logBuffer.used() * 100 / 65536));
+  json += ",\"used\":" + String((unsigned)(logBuffer.used() * 100 / LOG_SIZE));
   json += String(",\"paused\":") + (capturePaused ? "true" : "false");
   json += String(",\"stop\":") + (logBuffer.stopWhenFull ? "true" : "false") + "}";
   server.sendHeader("Cache-Control", "no-store");
