@@ -47,7 +47,9 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # Release existiert schon (z. B. von Hand angelegt): Dateien anhaengen, Notes setzen
             gh release upload "$GITHUB_REF_NAME" dist/*.bin --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$GITHUB_REF_NAME" $notes --title "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+            editnotes=""
+            [ -f "release-notes/$GITHUB_REF_NAME.md" ] && editnotes="--notes-file release-notes/$GITHUB_REF_NAME.md"
+            gh release edit "$GITHUB_REF_NAME" $editnotes --title "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$GITHUB_REF_NAME" dist/*.bin --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" $notes $flags
           fi
