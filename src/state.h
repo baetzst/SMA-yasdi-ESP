@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta8"
+#define FW_VERSION "0.3.0-beta9"
 
 struct Config {
   String ssid;
@@ -46,6 +46,7 @@ typedef LogBuffer<LOG_SIZE> SnifferLog;
 extern Config config;
 extern SnifferLog logBuffer;
 extern bool capturePaused;
+extern uint8_t logMask;  // was ins Log kommt: 1 Meldungen, 2 Frames, 4 Rohdaten
 extern uint32_t rawBytes, frames;
 uint32_t badFrames();  // Frames mit falscher PrÃ¼fsumme (SignalqualitÃ¤t)
 

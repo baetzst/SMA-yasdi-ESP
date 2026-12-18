@@ -9,6 +9,7 @@
 Config config;
 SnifferLog logBuffer;
 bool capturePaused = false;
+uint8_t logMask = MASTER_BUILD ? 1 : 7;  // Master: nur Meldungen; Sniffer: alles
 uint32_t rawBytes = 0, frames = 0;
 uint32_t lastRxMs = 0;
 
@@ -38,6 +39,7 @@ void loadConfig() {
   config.discovery = prefs.getBool("hadisc", true);
   config.level = prefs.getUChar("level", 0);
   config.betaUpdates = prefs.getBool("beta", false);
+  logMask = prefs.getUChar("logmask", MASTER_BUILD ? 1 : 7);
   config.interval = prefs.getUInt("interval", 30);
   config.discMin = prefs.getUInt("discmin", 30);
   prefs.end();
@@ -68,6 +70,7 @@ void saveConfig() {
   prefs.putBool("hadisc", config.discovery);
   prefs.putUChar("level", config.level);
   prefs.putBool("beta", config.betaUpdates);
+  prefs.putUChar("logmask", logMask);
   prefs.putUInt("interval", config.interval);
   prefs.putUInt("discmin", config.discMin);
   prefs.end();
@@ -159,8 +162,9 @@ static void emit(uint32_t ms, SnifferLog::Type type, const uint8_t *data, uint8_
   String text;
   formatEntry(e, text);
   Serial.print(text);
-  // Meldungen (TEXT) werden immer gespeichert; die Pause betrifft nur Rohdaten und Frames
-  if (!capturePaused || type == SnifferLog::TEXT) logBuffer.add(ms, type, data, len);
+  // Die Auswahl (logMask) bestimmt, was gespeichert wird; die Pause betrifft nur Frames und Rohdaten
+  uint8_t bit = type == SnifferLog::TEXT ? 1 : type == SnifferLog::FRAME ? 2 : 4;
+  if ((logMask & bit) && (!capturePaused || type == SnifferLog::TEXT)) logBuffer.add(ms, type, data, len);
 }
 
 void logMessage(const String &text) {
@@ -223,7 +227,6 @@ static void sniff() {
 void setup() {
   Serial.begin(115200);
   loadConfig();
-  capturePaused = config.master;  // Master: Busaufzeichnung aus (entlastet den Webserver), per Knopf einschaltbar
   if (config.dePin >= 0) {
     pinMode(config.dePin, OUTPUT);
     digitalWrite(config.dePin, LOW);  // Sender aus, nur im Master-Betrieb beim Senden an
