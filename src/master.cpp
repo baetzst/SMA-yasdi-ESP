@@ -157,7 +157,8 @@ static uint32_t collectStart = 0, lastFound = 0, lastDiscovery = 0, pauseUntil =
 static size_t addrIdx = 0, pollIdx = 0;
 static bool discoverRequested = false;
 static Device *cinfoDev = nullptr;  // Geraet, dessen Kanalliste gerade geladen wird
-static std::vector<uint16_t> usedAddr;
+static std::vector<uint16_t> usedAddr;  // belegte Adressen (gefundene + bekannte Geraete)
+static std::vector<uint16_t> wantAddr;  // Zieladresse je gefundenem Geraet
 
 void masterRediscover() { discoverRequested = true; }
 static bool reloadRequested = false;
@@ -322,6 +323,35 @@ static void nextDevicePoll() {
   if ((int32_t)(pauseUntil - now) < 0) pauseUntil = now;
 }
 
+// Adressen planen: Jedes Geraet mit gueltiger, eindeutiger Adresse behaelt sie.
+// Nur unadressierte (0xFFFF) oder doppelte bekommen die niedrigste Adresse, die
+// weder bei gefundenen noch bei bekannten (evtl. gerade nicht erreichbaren) Geraeten belegt ist.
+static void planAddresses() {
+  usedAddr.clear();
+  wantAddr.assign(found.size(), 0);
+  auto taken = [&](uint16_t a) { return std::find(usedAddr.begin(), usedAddr.end(), a) != usedAddr.end(); };
+  for (size_t i = 0; i < found.size(); i++) {
+    uint16_t a = found[i].addr;
+    if (a >= 1 && a <= 254 && !taken(a)) {
+      wantAddr[i] = a;
+      usedAddr.push_back(a);
+    }
+  }
+  for (Device &d : devices) {  // bekannte Geraete, die jetzt nicht antworten
+    bool inFound = false;
+    for (Found &f : found)
+      if (f.serial == d.serial) inFound = true;
+    if (!inFound && d.addr >= 1 && d.addr <= 254 && !taken(d.addr)) usedAddr.push_back(d.addr);
+  }
+  for (size_t i = 0; i < found.size(); i++) {
+    if (wantAddr[i]) continue;
+    uint16_t a = 1;
+    while (taken(a)) a++;
+    wantAddr[i] = a;
+    usedAddr.push_back(a);
+  }
+}
+
 void masterLoop() {
   if (state == ST_OFF) return;
   reqLoop();
@@ -346,7 +376,7 @@ void masterLoop() {
           discoverRequested = true;
         } else {
           addrIdx = 0;
-          usedAddr.clear();
+          planAddresses();
           setState(ST_ADDR, "Adressen vergeben");
         }
       }
@@ -359,20 +389,12 @@ void masterLoop() {
         Device *d = deviceBySerial(f.serial);
         if (d) {
           d->addr = req.result == 1 ? req.rxSrc : f.addr;
-          usedAddr.back() = d->addr;
         }
         req.result = 0;
       }
       if (addrIdx < found.size()) {
         Found &f = found[addrIdx++];
-        // Adresse behalten, wenn sie gueltig und frei ist, sonst die niedrigste freie
-        auto taken = [&](uint16_t a) { return std::find(usedAddr.begin(), usedAddr.end(), a) != usedAddr.end(); };
-        uint16_t want = f.addr;
-        if (want < 1 || want > 254 || taken(want)) {
-          want = 1;
-          while (taken(want)) want++;
-        }
-        usedAddr.push_back(want);
+        uint16_t want = wantAddr[addrIdx - 1];
         Device *d = deviceBySerial(f.serial);
         if (!d) {
           if (devices.size() >= MAX_DEVICES) break;
