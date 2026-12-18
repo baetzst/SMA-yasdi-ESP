@@ -161,13 +161,14 @@ static inline int decimalsFor(double gain) {
   return d < 0 ? 0 : (d > 4 ? 4 : d);
 }
 
-// "Tkk max" -> "Tkk_max" (Themen und IDs ohne Leerzeichen und Sonderzeichen)
+// "Tkk max" -> "Tkk_max", "A.Ms.Vol" -> "A_Ms_Vol" (Themen und IDs ohne Leerzeichen und Sonderzeichen;
+// Punkte sind in Home Assistant als Objekt-ID unzulaessig und machen in ioBroker aus einem Datenpunkt Ordner)
 static inline void slugify(const char *in, char *out, size_t cap) {
   size_t o = 0;
   for (; *in && o + 1 < cap; in++) {
     char c = *in;
     bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              c == '-' || c == '.';
+              c == '-';
     out[o++] = ok ? c : '_';
   }
   out[o] = 0;

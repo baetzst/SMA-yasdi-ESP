@@ -58,5 +58,7 @@ int main() {
   char slug[32];
   slugify("Tkk max", slug, sizeof(slug));
   assert(!strcmp(slug, "Tkk_max"));
+  slugify("A.Ms.Vol", slug, sizeof(slug));
+  assert(!strcmp(slug, "A_Ms_Vol"));
   puts("OK");
 }
