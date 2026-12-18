@@ -11,7 +11,7 @@ int main() {
   for (const char *p = "123456789"; *p; p++) f = SmaNetDecoder::fcs16(f, *p);
   assert((f ^ 0xFFFF) == 0x906E);
 
-  // Rahmen mit Bytes, die maskiert werden muessen
+  // Frames mit Bytes, die maskiert werden muessen
   std::vector<uint8_t> body = {0xFF, 0x03, 0x40, 0x41, 0, 0, 0, 0, 0x80, 0, 6, 0x7E, 0x7D, 0x11};
   uint16_t fcs = 0xFFFF;
   for (uint8_t b : body) fcs = SmaNetDecoder::fcs16(fcs, b);
@@ -40,7 +40,7 @@ int main() {
       }
   assert(found == 2);
 
-  // Gesendete Rahmen gegen Mitschnitte vom Bus (vorhandener Master)
+  // Gesendete Frames gegen Mitschnitte vom Bus (vorhandener Master)
   struct Case {
     uint16_t src, dst;
     uint8_t ctrl, cnt, cmd;

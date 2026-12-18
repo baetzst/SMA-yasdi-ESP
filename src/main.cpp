@@ -13,6 +13,7 @@ uint32_t rawBytes = 0, frames = 0;
 uint32_t lastRxMs = 0;
 
 static SmaNetDecoder decoder;
+uint32_t badFrames() { return decoder.bad; }
 static uint8_t line[32];
 static uint8_t lineLen = 0;
 static uint32_t lineStartMs = 0, lastByteMs = 0;

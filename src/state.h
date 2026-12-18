@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta3"
+#define FW_VERSION "0.3.0-beta4"
 
 struct Config {
   String ssid;
@@ -39,6 +39,7 @@ extern Config config;
 extern SnifferLog logBuffer;
 extern bool capturePaused;
 extern uint32_t rawBytes, frames;
+uint32_t badFrames();  // Frames mit falscher PrÃ¼fsumme (SignalqualitÃ¤t)
 
 // Pruefung der Pin-Einstellungen, leerer Text = in Ordnung
 String validatePins(int rx, int tx, int de);
@@ -54,7 +55,7 @@ void logMessage(const String &text);
 // Master (master.cpp), MQTT (mqtt.cpp)
 void masterBegin();
 void masterLoop();
-void masterOnFrame(const uint8_t *frame, size_t len);  // gueltiger Rahmen, ab FF 03, ohne FCS
+void masterOnFrame(const uint8_t *frame, size_t len);  // gueltiger Frames, ab FF 03, ohne FCS
 void masterRediscover();
 void masterReloadLists();  // alle Kanallisten verwerfen und neu vom Geraet laden
 String masterState();

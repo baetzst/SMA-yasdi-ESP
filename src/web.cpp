@@ -154,6 +154,7 @@ static void handleStatusJson() {
   json += ",\"sigt\":" + jsonString(sta ? String(rssi) + " dBm" : String("-"));
   json += ",\"bytes\":" + jsonString(String(rawBytes));
   json += ",\"frames\":" + jsonString(String(frames));
+  json += ",\"bad\":" + jsonString(String(badFrames()));
   json += ",\"master\":" + jsonString(masterState());
   json += ",\"mqtt\":" + jsonString(mqttState());
   if (config.master) {
@@ -203,7 +204,8 @@ static void handleStatusPage() {
     rowRO(p, "Ger&auml;te online", "", "online");
   }
   rowRO(p, "Empfangene Bytes", "", "bytes");
-  rowRO(p, "G&uuml;ltige Rahmen", "", "frames");
+  rowRO(p, "G&uuml;ltige Frames", "", "frames");
+  rowRO(p, "Fehlerhafte Frames", "", "bad");
   cardClose(p);
   p += "<script>function upd(){fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()})"
        ".then(function(d){for(var k in d){var e=document.getElementById(k);if(e)e.value=d[k]}"
@@ -570,7 +572,7 @@ $('clear').onclick=function(){post('/clear').then(function(){text='';all=[];allL
 $('save').onclick=function(){var b=new Blob(['# SMA-Sniffer, Browser-Mitschnitt\n'].concat(all),{type:'text/plain'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='sma-sniffer-browser.log';a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},5000)};
 function poll(){
   fetch('/status.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
-    $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Rahmen, Puffer '+s.used+' %, im Browser '+Math.round(allLen/1024)+' KiB'+(s.paused?', PAUSE':'');
+    $('info').textContent=s.bytes+' Bytes, '+s.frames+' gültige Frames, Puffer '+s.used+' %, im Browser '+Math.round(allLen/1024)+' KiB'+(s.paused?', PAUSE':'');
     $('pause').textContent=s.paused?'Fortsetzen':'Pause';
     $('full1').checked=s.stop;$('full0').checked=!s.stop;
     return fetch('/log/data?from='+pos,{cache:'no-store'});

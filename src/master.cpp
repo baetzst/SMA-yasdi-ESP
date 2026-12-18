@@ -199,7 +199,7 @@ void masterOnFrame(const uint8_t *f, size_t n) {
   uint8_t ctrl = f[8], cnt = f[9], cmd = f[10];
   const uint8_t *pl = f + 11;
   size_t plen = n - 11;
-  if (src == 0 || ctrl != 0x40) return;  // eigene Rahmen (Echo des Moduls) und Anfragen ignorieren
+  if (src == 0 || ctrl != 0x40) return;  // eigene Frames (Echo des Moduls) und Anfragen ignorieren
 
   if (state == ST_COLLECT && cmd == CMD_GET_NET_START && plen >= 12) {
     uint32_t serial = le32(pl);

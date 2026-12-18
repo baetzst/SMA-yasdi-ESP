@@ -3,7 +3,7 @@
 ## Leitung
 RS485, 1200 Baud 8N1 (Standard in `yasdi.ini`), halbduplex.
 
-## SMA-Net-Rahmen
+## SMA-Net-Frames
 `7E | FF 03 | Protokoll (BE, SMA-Data = 4041) | SMA-Data | FCS16 (LE) | 7E`
 
 - Maskierung: `7D`, danach Byte XOR 0x20 (fuer 7E, 7D und die Zeichen der ACCM 0x000E0000)
@@ -35,7 +35,7 @@ Momentwerte haben cType 0x0800 (ohne Testbit 0x2000). Die Lesestufe steht in `Le
 der Momentwerte auf Stufe 0, der Rest auf Stufe 1 und 2 (z. B. Temperaturen, Phasenstroeme).
 
 ## Am Bus bestaetigt (Mitschnitt mit dem Sniffer, 6 Geraete, 5 Typen, ca. 6 Minuten)
-534 von 535 Rahmen hatten eine gueltige Pruefsumme (beim letzten fehlt der Rest, weil der 64-KiB-Puffer nach knapp 6 Minuten voll war).
+534 von 535 Frames hatten eine gueltige Pruefsumme (beim letzten fehlt der Rest, weil der 64-KiB-Puffer nach knapp 6 Minuten voll war).
 Verdrahtung, 1200 Baud und die Maskierung (7D + Byte XOR 20 auch fuer 11 und 13) stimmen.
 
 Ctrl: 0x80 = Broadcast-Anfrage, 0x00 = Anfrage an ein Geraet, 0x40 = Antwort.

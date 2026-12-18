@@ -21,7 +21,7 @@ for l in open(sys.argv[1],encoding='latin1'):
                 else: print('FCS-Fehler bei',m.group(1))
             cur=[]
         else: cur.append(b)
-print('gueltige Rahmen',len(frames))
+print('gueltige Frames',len(frames))
 def hdr(f): d=f[1]; return dict(src=d[4]|d[5]<<8,dst=d[6]|d[7]<<8,ctrl=d[8],cnt=d[9],cmd=d[10],pl=bytes(d[11:]))
 streams=collections.defaultdict(list);times={}
 for ts,d in frames:
