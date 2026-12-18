@@ -5,6 +5,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include "state.h"
+#include "master.h"
 
 static WebServer server(80);
 static uint32_t restartAt = 0;
@@ -155,6 +156,13 @@ static void handleStatusJson() {
   json += ",\"frames\":" + jsonString(String(frames));
   json += ",\"master\":" + jsonString(masterState());
   json += ",\"mqtt\":" + jsonString(mqttState());
+  if (config.master) {
+    int on = 0;
+    for (const Device &d : devices)
+      if (d.online) on++;
+    json += ",\"found\":" + jsonString(String((unsigned)devices.size()));
+    json += ",\"online\":" + jsonString(String(on));
+  }
   json += ",\"used\":" + String((unsigned)(logBuffer.used() * 100 / 65536));
   json += String(",\"paused\":") + (capturePaused ? "true" : "false");
   json += String(",\"stop\":") + (logBuffer.stopWhenFull ? "true" : "false") + "}";
@@ -191,6 +199,8 @@ static void handleStatusPage() {
   if (config.master) {
     rowRO(p, "Master", "", "master");
     rowRO(p, "MQTT", "", "mqtt");
+    rowRO(p, "Ger&auml;te gefunden", "", "found");
+    rowRO(p, "Ger&auml;te online", "", "online");
   }
   rowRO(p, "Empfangene Bytes", "", "bytes");
   rowRO(p, "G&uuml;ltige Rahmen", "", "frames");
