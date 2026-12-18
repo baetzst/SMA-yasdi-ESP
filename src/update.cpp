@@ -10,7 +10,7 @@
 #include "state.h"
 #include "version.h"
 
-static const char *RELEASES_URL = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases?per_page=6";
+static const char *RELEASES_URL = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases?per_page=4";
 static const char *ASSET_NAME = "firmware-" BOARD_NAME ".bin";
 
 enum { IDLE = 0, CHECKING = 1, INSTALLING = 2 };
@@ -35,6 +35,7 @@ static void waitForTime() {
 
 static void doCheck() {
   waitForTime();
+  logMessage("Update: Pr\xC3\xBCfung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6\xC3\x9Fter Block " + String(ESP.getMaxAllocHeap()) + " B");
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;
@@ -137,7 +138,7 @@ static void task(void *arg) {
 static void start(int mode) {
   if (state != IDLE || !networkOnline()) return;
   state = mode;
-  if (xTaskCreate(task, "update", 12288, (void *)(intptr_t)mode, 1, nullptr) != pdPASS) state = IDLE;
+  if (xTaskCreate(task, "update", 16384, (void *)(intptr_t)mode, 1, nullptr) != pdPASS) state = IDLE;
 }
 
 void updateBegin() {

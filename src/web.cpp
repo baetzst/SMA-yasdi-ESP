@@ -124,6 +124,21 @@ static bool allowPost() {
 }
 
 // ---------------------------------------------------------------- Status
+static String resetReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "Einschalten";
+    case ESP_RST_SW: return "Software-Neustart";
+    case ESP_RST_PANIC: return "Absturz (Exception/Panic)";
+    case ESP_RST_INT_WDT: return "Absturz (Interrupt-Watchdog)";
+    case ESP_RST_TASK_WDT: return "Absturz (Task-Watchdog)";
+    case ESP_RST_WDT: return "Absturz (Watchdog)";
+    case ESP_RST_BROWNOUT: return "Spannungseinbruch (Brownout)";
+    case ESP_RST_DEEPSLEEP: return "Deep Sleep";
+    case ESP_RST_EXT: return "Reset-Taste";
+    default: return "unbekannt";
+  }
+}
+
 static String uptime() {
   uint32_t s = millis() / 1000;
   char b[32];
@@ -148,6 +163,7 @@ static void handleStatusJson() {
   int rssi = sta ? WiFi.RSSI() : 0;
   String json = "{\"up\":" + jsonString(uptime());
   json += ",\"heap\":" + jsonString(String(ESP.getFreeHeap()) + " B");
+  json += ",\"minheap\":" + jsonString(String(ESP.getMinFreeHeap()) + " B");
   json += ",\"net\":" + jsonString(networkStatus());
   json += ",\"wifi\":" + jsonString(sta ? WiFi.SSID() : String("nicht verbunden"));
   json += ",\"sig\":" + String(sta ? constrain(2 * (rssi + 100), 0, 100) : 0);
@@ -184,6 +200,8 @@ static void handleStatusPage() {
   rowRO(p, "Version", FW_VERSION);
   rowRO(p, "Uptime", "", "up");
   rowRO(p, "Freier Speicher", "", "heap");
+  rowRO(p, "Kleinster freier Speicher", "", "minheap");
+  rowRO(p, "Letzter Neustart", resetReason());
   cardClose(p);
   cardOpen(p, "Netzwerk");
   rowRO(p, "Verbindung", "", "net");
