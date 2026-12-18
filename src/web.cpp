@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// Weboberflaeche mit Reitern: Status, Einstellungen, Firmware, Bus-Log.
+// Weboberflaeche mit Reitern: Status, Einstellungen, Firmware, Log.
 // Design wie bei logamatic-mqtt (github.com/baetzst/heat_can).
 #include <Update.h>
 #include <WebServer.h>
@@ -68,7 +68,7 @@ static void head(String &p, const char *tab) {
   if (config.master) navLink(p, "/devices", "Ger\xC3\xA4te", tab);
   navLink(p, "/settings", "Einstellungen", tab);
   navLink(p, "/firmware", updateAvailable() ? "Firmware \xE2\x97\x8F" : "Firmware", tab);
-  navLink(p, "/log", "Bus-Log", tab);
+  navLink(p, "/log", "Log", tab);
   p += "</nav>";
 }
 
@@ -371,6 +371,10 @@ static void handleSettings() {
   p += "<input name=\"interval\" type=\"number\" min=\"10\" max=\"3600\" value=\"" + String(config.interval) + "\">";
   rowClose(p);
   p += "<p><small>Sekunden zwischen zwei Abfragerunden. Eine Runde dauert bei 1200 Baud etwa 3 s je Ger&auml;t.</small></p>";
+  rowOpen(p, "Ger&auml;tesuche alle");
+  p += "<input name=\"discmin\" type=\"number\" min=\"0\" max=\"1440\" value=\"" + String(config.discMin) + "\">";
+  rowClose(p);
+  p += "<p><small>Minuten zwischen zwei automatischen Suchen nach neuen Ger&auml;ten (0 = nur auf Knopfdruck unter Ger&auml;te). Neue Ger&auml;te am Bus werden so von selbst gefunden.</small></p>";
   rowOpen(p, "Kan&auml;le");
   p += "<select name=\"level\">";
   static const char *levels[] = {"Nur Benutzerebene (Standard)", "Benutzer und Installateur", "Alle Momentwerte"};
@@ -454,6 +458,10 @@ static void handleSave() {
   config.dePin = de;
   long interval = server.arg("interval").toInt();
   if (interval >= 10 && interval <= 3600) config.interval = interval;
+  if (server.hasArg("discmin")) {
+    long dm = server.arg("discmin").toInt();
+    if (dm >= 0 && dm <= 1440) config.discMin = dm;
+  }
   config.mqttHost = server.arg("mqhost");
   config.mqttHost.trim();
   long port = server.arg("mqport").toInt();
@@ -578,7 +586,7 @@ static void handleUpdateDone() {
   if (ok) restartAt = millis() + 1500;
 }
 
-// ---------------------------------------------------------------- Bus-Log
+// ---------------------------------------------------------------- Log
 static const char LOG_JS[] PROGMEM = R"JS(<script>
 var $=function(i){return document.getElementById(i)};
 var pos=0,text='',all=[],allLen=0,more=false;
@@ -615,7 +623,7 @@ static void handleLogPage() {
   if (!authorized()) return;
   String p;
   head(p, "/log");
-  cardOpen(p, "Bus-Log");
+  cardOpen(p, "Log");
   p += "<p><button class=\"btn g\" id=\"pause\">Pause</button>"
        "<button class=\"btn g\" id=\"clear\">Leeren</button><a class=\"btn\" href=\"/log/download\">Herunterladen</a>"
        "<button class=\"btn g\" id=\"save\">Mitschnitt im Browser speichern</button></p>"

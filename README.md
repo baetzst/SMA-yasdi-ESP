@@ -21,7 +21,7 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
   Momentwerte. Werte der hoeheren Ebenen erscheinen in Home Assistant als Diagnose.
 
 Es gibt zwei Firmwares: den **Master** (Standard) und einen reinen **Sniffer** (`esp32dev-sniffer`),
-der nichts sendet und nur den Busverkehr mitschreibt (Bus-Log). Der Sniffer ist eine eigene Datei
+der nichts sendet und nur den Busverkehr mitschreibt (Log). Der Sniffer ist eine eigene Datei
 und wird bei Bedarf separat geflasht.
 
 ## MQTT
@@ -48,7 +48,7 @@ oder seiner IP erreichbar.
   zusaetzlich per MQTT). "Installieren" laedt die Datei fuer das eigene Board aus den Releases und
   startet neu. Testversionen (beta) werden nur angeboten, wenn das Haekchen gesetzt ist.
   Die Verbindung ist verschluesselt, das Zertifikat wird geprueft. Eine Datei hochladen geht weiterhin.
-- **Bus-Log:** Live-Ansicht, Pause, Leeren, Download (Puffer 64 KiB im RAM).
+- **Log:** Live-Ansicht, Pause, Leeren, Download (Puffer 64 KiB im RAM).
   "Wenn Speicher voll: Anhalten" behaelt den Anfang einer Aufzeichnung, z. B. die Geraetesuche
 
 Der Access Point ist ohne Passwort: Solange er offen ist, kann jeder in Reichweite die
@@ -81,7 +81,7 @@ Releases entstehen, wenn ein Tag `vX.Y.Z` oder `vX.Y.Z-betaN` gepusht wird. Der 
 Boards und haengt `firmware-<board>.bin` an das Release. Tags mit Zusatz (`-beta1`) sind Vorabversionen.
 
 ## Aufzeichnen mit dem Sniffer
-Die Sniffer-Firmware flashen. Dann im Reiter Bus-Log bei "Wenn Speicher voll" "Anhalten" waehlen,
+Die Sniffer-Firmware flashen. Dann im Reiter Log bei "Wenn Speicher voll" "Anhalten" waehlen,
 das Log leeren, einen Master neu starten (damit die Geraetesuche dabei ist) und nach ein paar Minuten
 das Log herunterladen. Kommen Bytes, aber keine Zeile mit `->`: A und B tauschen.
 Kommt gar nichts: pruefen, ob am Modul RXD und TXD anders herum bezeichnet sind.
@@ -98,5 +98,5 @@ Dies ist kein Projekt von SMA.
 
 ## Langer Mitschnitt
 Der Puffer im ESP (64 KiB) reicht fuer etwa 10 Minuten Busverkehr. Fuer laengere Aufzeichnungen
-im Reiter Bus-Log die Seite offen und im Vordergrund lassen: Sie schreibt alles mit, ein Klick auf
+im Reiter Log die Seite offen und im Vordergrund lassen: Sie schreibt alles mit, ein Klick auf
 "Mitschnitt im Browser speichern" laedt die Datei herunter.

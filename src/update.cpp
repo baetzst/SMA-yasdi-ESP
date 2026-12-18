@@ -67,6 +67,15 @@ static void doCheck() {
   } else {
     http.addHeader("Accept", "application/vnd.github+json");
     int code = http.GET();
+    if (code <= 0) {  // einmal wiederholen: TLS-Aufbau scheitert gelegentlich kurzzeitig (Speicher)
+      http.end();
+      client.stop();
+      vTaskDelay(3000 / portTICK_PERIOD_MS);
+      if (http.begin(client, RELEASES_URL)) {
+        http.addHeader("Accept", "application/vnd.github+json");
+        code = http.GET();
+      }
+    }
     if (code != 200) {
       err = code > 0 ? "GitHub antwortet mit HTTP " + String(code) : connectError(client, code);
     } else {

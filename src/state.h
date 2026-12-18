@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta7"
+#define FW_VERSION "0.3.0-beta8"
 
 struct Config {
   String ssid;
@@ -30,6 +30,7 @@ struct Config {
   bool discovery = true;   // Home-Assistant-Discovery senden
   uint8_t level = 0;       // Kanalebene: 0 Benutzer, 1 Benutzer+Installateur, 2 alle Momentwerte
   bool betaUpdates = false;  // auch Testversionen anbieten
+  uint32_t discMin = 30;   // Minuten zwischen zwei Geraetesuchen, 0 = nur auf Knopfdruck
   uint32_t interval = 30;  // Sekunden zwischen zwei Abfragerunden
 };
 
@@ -56,7 +57,7 @@ void saveConfig();
 void resetConfig();
 // eine Log-Zeile als Text (mit Zeilenende) an out anhaengen
 void formatEntry(const SnifferLog::Entry &e, String &out);
-// Meldung auf USB ausgeben und ins Bus-Log schreiben
+// Meldung auf USB ausgeben und ins Log schreiben
 void logMessage(const String &text);
 
 // Master (master.cpp), MQTT (mqtt.cpp)

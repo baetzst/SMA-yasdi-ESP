@@ -39,6 +39,7 @@ void loadConfig() {
   config.level = prefs.getUChar("level", 0);
   config.betaUpdates = prefs.getBool("beta", false);
   config.interval = prefs.getUInt("interval", 30);
+  config.discMin = prefs.getUInt("discmin", 30);
   prefs.end();
   // ungueltige Pins aus dem Speicher nie benutzen
   if (validatePins(config.rxPin, config.txPin, config.dePin).length()) {
@@ -68,6 +69,7 @@ void saveConfig() {
   prefs.putUChar("level", config.level);
   prefs.putBool("beta", config.betaUpdates);
   prefs.putUInt("interval", config.interval);
+  prefs.putUInt("discmin", config.discMin);
   prefs.end();
 }
 

@@ -20,7 +20,6 @@ static String stateText = "aus";
 
 static const uint8_t CMD_GET_NET_START = 6, CMD_CFG_NETADR = 3, CMD_GET_CINFO = 9, CMD_SYN_ONLINE = 10,
                      CMD_GET_DATA = 11;
-static const uint32_t DISCOVERY_EVERY_MS = 30UL * 60 * 1000;
 static const uint32_t OFFLINE_RETRY_MS = 120UL * 1000;
 static const size_t MAX_DEVICES = 16;
 static const size_t MAX_CINFO = 40000;
@@ -490,7 +489,7 @@ void masterLoop() {
           setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");
           break;
         }
-        if (discoverRequested || now - lastDiscovery > DISCOVERY_EVERY_MS) {
+        if (discoverRequested || (config.discMin && now - lastDiscovery > config.discMin * 60000UL)) {
           discoverRequested = false;
           startDiscovery();
         } else {
