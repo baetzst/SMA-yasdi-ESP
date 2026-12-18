@@ -38,6 +38,8 @@ String mqttState() {
   return lastError;
 }
 
+static bool fwPending = false;
+
 static String base(const Device &d) { return config.mqttPrefix + "/" + String(d.serial); }
 
 static bool connectBroker() {
@@ -105,7 +107,6 @@ static void publishValues(Device &d) {
 
 // ---------------------------------------------------------------- Firmware-Stand
 static String espId() { return String((uint32_t)(ESP.getEfuseMac() >> 16), HEX); }
-static bool fwPending = false;
 
 static void publishFirmware() {
   String latest = updateChecked() ? updateLatest() : String(FW_VERSION);
