@@ -6,6 +6,7 @@
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
 #include <NetworkClientSecure.h>
+#include <WiFi.h>
 #include <time.h>
 #include "state.h"
 #include "version.h"
@@ -33,6 +34,22 @@ static void waitForTime() {
   for (int i = 0; i < 30 && time(nullptr) < 1700000000; i++) vTaskDelay(500 / portTICK_PERIOD_MS);
 }
 
+// Grund fuer einen gescheiterten Verbindungsaufbau moeglichst genau benennen
+static String connectError(NetworkClientSecure &client, int code) {
+  String why;
+  IPAddress ip;
+  char buf[100] = "";
+  int tls = client.lastError(buf, sizeof(buf));
+  if (time(nullptr) < 1700000000) why = "keine Uhrzeit (NTP nicht erreichbar), Zertifikatspr\xC3\xBC" "fung nicht m\xC3\xB6glich";
+  else if (!WiFi.hostByName("api.github.com", ip)) why = "DNS-Aufl\xC3\xB6sung von api.github.com fehlgeschlagen";
+  else if (tls) why = "TLS-Fehler " + String(tls) + (buf[0] ? String(" (") + buf + ")" : String(""));
+  else if (ESP.getMaxAllocHeap() < 50000) why = "zu wenig freier Speicher (" + String(ESP.getMaxAllocHeap()) + " B am St\xC3\xBC" "ck)";
+  else why = "TCP-Verbindung zu " + ip.toString() + ":443 abgelehnt oder blockiert";
+  String msg = "GitHub nicht erreichbar: " + why + " [" + HTTPClient::errorToString(code) + "]";
+  logMessage("Update: " + msg);
+  return msg;
+}
+
 static void doCheck() {
   waitForTime();
   logMessage("Update: Pr\xC3\xBCfung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6\xC3\x9Fter Block " + String(ESP.getMaxAllocHeap()) + " B");
@@ -50,7 +67,7 @@ static void doCheck() {
     http.addHeader("Accept", "application/vnd.github+json");
     int code = http.GET();
     if (code != 200) {
-      err = code > 0 ? "GitHub antwortet mit HTTP " + String(code) : "GitHub nicht erreichbar (" + HTTPClient::errorToString(code) + ")";
+      err = code > 0 ? "GitHub antwortet mit HTTP " + String(code) : connectError(client, code);
     } else {
       String body = http.getString();
       JsonDocument filter;

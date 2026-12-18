@@ -157,7 +157,8 @@ static void emit(uint32_t ms, SnifferLog::Type type, const uint8_t *data, uint8_
   String text;
   formatEntry(e, text);
   Serial.print(text);
-  if (!capturePaused) logBuffer.add(ms, type, data, len);
+  // Meldungen (TEXT) werden immer gespeichert; die Pause betrifft nur Rohdaten und Frames
+  if (!capturePaused || type == SnifferLog::TEXT) logBuffer.add(ms, type, data, len);
 }
 
 void logMessage(const String &text) {
@@ -220,6 +221,7 @@ static void sniff() {
 void setup() {
   Serial.begin(115200);
   loadConfig();
+  capturePaused = config.master;  // Master: Busaufzeichnung aus (entlastet den Webserver), per Knopf einschaltbar
   if (config.dePin >= 0) {
     pinMode(config.dePin, OUTPUT);
     digitalWrite(config.dePin, LOW);  // Sender aus, nur im Master-Betrieb beim Senden an

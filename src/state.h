@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta5"
+#define FW_VERSION "0.3.0-beta6"
 
 struct Config {
   String ssid;
