@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta12"
+#define FW_VERSION "0.3.0-beta13"
 
 struct Config {
   String ssid;
@@ -31,7 +31,7 @@ struct Config {
   uint8_t level = 0;       // Kanalebene: 0 Benutzer, 1 Benutzer+Installateur, 2 alle Momentwerte
   bool betaUpdates = false;  // auch Testversionen anbieten
   uint32_t discMin = 30;   // Minuten zwischen zwei Geraetesuchen, 0 = nur auf Knopfdruck
-  uint32_t interval = 30;  // Sekunden zwischen zwei Abfragerunden
+  uint32_t interval = 30;  // Sekunden zwischen dem Beginn zweier Abfragerunden, 0 = kontinuierlich
 };
 
 // Der Sniffer braucht Platz fuer Mitschnitte. Der Master zeichnet normalerweise nicht auf; dort bleibt

@@ -369,9 +369,9 @@ static void handleSettings() {
   rowClose(p);
   p += "<p><small>-1 = nicht benutzt. Der DE/RE-Pin ist nur n&ouml;tig, wenn das RS485-Modul die Senderichtung nicht selbst umschaltet.</small></p>";
   rowOpen(p, "Abfrage alle");
-  p += "<input name=\"interval\" type=\"number\" min=\"10\" max=\"3600\" value=\"" + String(config.interval) + "\">";
+  p += "<input name=\"interval\" type=\"number\" min=\"0\" max=\"3600\" value=\"" + String(config.interval) + "\">";
   rowClose(p);
-  p += "<p><small>Sekunden zwischen zwei Abfragerunden. Eine Runde dauert bei 1200 Baud etwa 3 s je Ger&auml;t.</small></p>";
+  p += "<p><small>Sekunden zwischen dem Beginn zweier Abfragerunden. <b>0 = kontinuierlich</b>: Die n&auml;chste Runde beginnt sofort nach der letzten. Eine Runde dauert bei 1200 Baud etwa 3 s je Ger&auml;t, kleinere Werte als die Rundendauer wirken wie 0.</small></p>";
   rowOpen(p, "Ger&auml;tesuche alle");
   p += "<input name=\"discmin\" type=\"number\" min=\"0\" max=\"1440\" value=\"" + String(config.discMin) + "\">";
   rowClose(p);
@@ -458,7 +458,7 @@ static void handleSave() {
   config.txPin = tx;
   config.dePin = de;
   long interval = server.arg("interval").toInt();
-  if (interval >= 10 && interval <= 3600) config.interval = interval;
+  if (interval >= 0 && interval <= 3600) config.interval = interval;
   if (server.hasArg("discmin")) {
     long dm = server.arg("discmin").toInt();
     if (dm >= 0 && dm <= 1440) config.discMin = dm;
