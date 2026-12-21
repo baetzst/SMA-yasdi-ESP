@@ -398,6 +398,13 @@ static void handleSettings() {
   rowOpen(p, "Port");
   p += "<input name=\"mqport\" type=\"number\" min=\"1\" max=\"65535\" value=\"" + String(config.mqttPort) + "\">";
   rowClose(p);
+  rowOpen(p, "");
+  p += String("<label><input type=\"checkbox\" name=\"mqtls\" value=\"1\"") + (config.mqttTls ? " checked" : "") +
+       ">Verschl&uuml;sselt (TLS, meist Port 8883)</label>";
+  rowClose(p);
+  rowOpen(p, "CA-Zertifikat");
+  p += "<textarea name=\"mqca\" rows=\"4\" style=\"width:100%\" maxlength=\"4000\" spellcheck=\"false\" placeholder=\"PEM, leer = Server nicht pr&uuml;fen\">" + esc(config.mqttCa) + "</textarea>";
+  rowClose(p);
   rowOpen(p, "Benutzer");
   p += "<input name=\"mquser\" maxlength=\"64\" autocomplete=\"off\" value=\"" + esc(config.mqttUser) + "\">";
   rowClose(p);
@@ -475,6 +482,10 @@ static void handleSave() {
   config.mqttHost.trim();
   long port = server.arg("mqport").toInt();
   if (port >= 1 && port <= 65535) config.mqttPort = port;
+  config.mqttTls = server.arg("mqtls") == "1";
+  config.mqttCa = server.arg("mqca");
+  config.mqttCa.replace("\r", "");
+  config.mqttCa.trim();
   config.mqttUser = server.arg("mquser");
   if (server.arg("mqpass").length()) config.mqttPass = server.arg("mqpass");
   if (!config.mqttUser.length()) config.mqttPass = "";
@@ -512,6 +523,8 @@ static void handleConfigExport() {
   doc["mquser"] = config.mqttUser;
   doc["mqpass"] = config.mqttPass;
   doc["mqpre"] = config.mqttPrefix;
+  doc["mqtls"] = config.mqttTls;
+  doc["mqca"] = config.mqttCa;
   doc["mqdisc"] = config.discPrefix;
   doc["hadisc"] = config.discovery;
   doc["level"] = config.level;
@@ -551,6 +564,8 @@ static void handleConfigImport() {
   str("mqpass", config.mqttPass);
   String pre = config.mqttPrefix, disc = config.discPrefix;
   str("mqpre", pre);
+  str("mqca", config.mqttCa);
+  if (doc["mqtls"].is<bool>()) config.mqttTls = doc["mqtls"];
   str("mqdisc", disc);
   if (pre.length()) config.mqttPrefix = pre;
   if (disc.length()) config.discPrefix = disc;

@@ -200,6 +200,10 @@ void updateInstall() {
   if (ok) start(INSTALLING);
 }
 
+bool updateBusy() {
+  Lock l;
+  return state != IDLE;
+}
 bool updateAvailable() {
   Lock l;
   return available;

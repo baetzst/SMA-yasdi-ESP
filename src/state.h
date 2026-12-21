@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta17"
+#define FW_VERSION "0.3.0-beta18"
 
 struct Config {
   String ssid;
@@ -26,6 +26,8 @@ struct Config {
   uint16_t mqttPort = 1883;
   String mqttUser, mqttPass;
   String mqttPrefix = "sma";
+  bool mqttTls = false;    // MQTT ueber TLS (meist Port 8883)
+  String mqttCa;           // CA-Zertifikat (PEM); leer = Zertifikat nicht pruefen
   String discPrefix = "homeassistant";
   bool discovery = true;   // Home-Assistant-Discovery senden
   uint8_t level = 0;       // Kanalebene: 0 Benutzer, 1 Benutzer+Installateur, 2 alle Momentwerte
@@ -77,6 +79,7 @@ void updateLoop();
 void updateCheckNow();       // Pruefung im Hintergrund starten
 void updateInstall();        // gefundene Version installieren
 String updateJson();         // Stand fuer die Weboberflaeche
+bool updateBusy();            // Pruefung oder Installation laeuft (TLS braucht den Speicher)
 bool updateAvailable();
 bool updateChecked();        // mindestens eine Pruefung erfolgreich
 String updateLatest();

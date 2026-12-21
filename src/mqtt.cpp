@@ -2,12 +2,14 @@
 // MQTT-Ausgabe: je Wert ein retained Thema (gut fuer ioBroker) und Home-Assistant-Discovery.
 // Dazu der Firmware-Stand (installiert, neueste, Update verfuegbar). Die Werte liefert master.cpp.
 #include <PubSubClient.h>
+#include <NetworkClientSecure.h>
 #include <WiFi.h>
 #include <time.h>
 #include "master.h"
 #include "state.h"
 
 static WiFiClient net;
+static NetworkClientSecure secNet;
 static PubSubClient mqtt(net);
 static uint32_t nextTry = 0;
 static bool wasConnected = false;
@@ -27,6 +29,14 @@ static bool enabled() { return config.mqttHost.length() > 0; }
 
 void mqttBegin() {
   if (!enabled()) return;
+  if (config.mqttTls) {
+    if (config.mqttCa.length())
+      secNet.setCACert(config.mqttCa.c_str());
+    else
+      secNet.setInsecure();  // verschluesselt, aber ohne Pruefung des Servers
+    secNet.setTimeout(8);
+    mqtt.setClient(secNet);
+  }
   mqtt.setServer(config.mqttHost.c_str(), config.mqttPort);
   mqtt.setBufferSize(1536);
   mqtt.setKeepAlive(30);
@@ -34,7 +44,7 @@ void mqttBegin() {
 
 String mqttState() {
   if (!config.mqttHost.length()) return "nicht eingerichtet";
-  if (mqtt.connected()) return "verbunden mit " + config.mqttHost + ":" + config.mqttPort;
+  if (mqtt.connected()) return "verbunden mit " + config.mqttHost + ":" + config.mqttPort + (config.mqttTls ? " (TLS)" : "");
   return lastError;
 }
 
@@ -52,6 +62,12 @@ static bool connectBroker() {
                 : mqtt.connect(id.c_str(), nullptr, nullptr, will.c_str(), 1, true, "offline");
   if (!ok) {
     lastError = "Fehler " + String(mqtt.state()) + " bei " + config.mqttHost;
+    if (config.mqttTls && mqtt.state() == MQTT_CONNECT_FAILED) {
+      char buf[100];
+      int e = secNet.lastError(buf, sizeof(buf));
+      if (e) lastError += String(" (TLS: ") + buf + ", " + e + ")";
+    }
+    logMessage("MQTT: " + lastError, LOG_WARN);
     return false;
   }
   mqtt.publish(will.c_str(), "online", true);
@@ -261,6 +277,17 @@ static void publishFirmware() {
 void mqttLoop() {
   if (!enabled()) return;
   uint32_t now = millis();
+  if (config.mqttTls && updateBusy()) {
+    // TLS fuer den GitHub-Zugriff braucht den Speicher: MQTT-Verbindung solange schliessen
+    if (mqtt.connected()) {
+      mqtt.disconnect();
+      secNet.stop();
+      wasConnected = false;
+      lastError = "pausiert (Firmware-Update)";
+    }
+    nextTry = now + 5000;
+    return;
+  }
   if (!mqtt.connected()) {
     if (wasConnected) {
       wasConnected = false;
