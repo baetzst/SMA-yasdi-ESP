@@ -124,7 +124,7 @@ static DevType *findType(const char *name) {
     std::vector<uint8_t> data(f.size());
     f.read(data.data(), data.size());
     f.close();
-    if (chanlistSpots(data.data(), data.size(), t->spots) && t->spots.size()) {
+    if (chanlistSpots(data.data(), data.size(), t->spots, &t->statusTexts) && t->spots.size()) {
       t->ready = true;
       logMessage(String("Kanalliste ") + name + " aus dem Speicher: " + t->spots.size() + " Momentwerte", LOG_DEBUG);
     }
@@ -169,6 +169,7 @@ static void invalidateType(DevType *t) {
   LittleFS.remove(typeFile(t->name));
   t->ready = false;
   t->spots.clear();
+  t->statusTexts.clear();
   t->retryAt = 0;
   t->mismatch = 0;
   for (Device &d : devices)
@@ -251,8 +252,10 @@ static void publishStatus(Device &d, bool online) {
 
 static bool storeChannelList(DevType *t, const std::vector<uint8_t> &data) {
   std::vector<SpotChan> spots;
-  if (!chanlistSpots(data.data(), data.size(), spots) || spots.empty()) return false;
+  std::vector<StatusBlob> texts;
+  if (!chanlistSpots(data.data(), data.size(), spots, &texts) || spots.empty()) return false;
   t->spots = spots;
+  t->statusTexts = texts;
   t->ready = true;
   File f = LittleFS.open(typeFile(t->name), "w");
   if (f) {
@@ -475,6 +478,7 @@ void masterLoop() {
           parseData(d);
         } else {
           d.fails++;
+          d.timeouts++;
           if (d.online) publishStatus(d, false);
           d.nextTry = now + OFFLINE_RETRY_MS;
         }

@@ -39,6 +39,8 @@ String mqttState() {
 }
 
 static bool fwPending = false;
+static bool plantPending = false, plantDisc = false, diagDisc = false;
+static uint32_t nextDiag = 0;
 
 static String base(const Device &d) { return config.mqttPrefix + "/" + String(d.serial); }
 
@@ -59,8 +61,16 @@ static bool connectBroker() {
     d.pubValues = d.vals.size() > 0;
   }
   fwPending = true;
+  plantPending = plantDisc = diagDisc = true;
+  nextDiag = millis();
   logMessage("MQTT: verbunden mit " + config.mqttHost);
   return true;
+}
+
+static const StatusBlob *blobFor(const DevType *t, size_t spot) {
+  for (const StatusBlob &b : t->statusTexts)
+    if (b.spot == spot) return &b;
+  return nullptr;
 }
 
 static void publishDiscovery(Device &d) {
@@ -70,12 +80,16 @@ static void publishDiscovery(Device &d) {
                "\",\"mf\":\"SMA\",\"mdl\":\"" + jsonEsc(d.type) + "\"}";
   String avty = ",\"avty\":[{\"t\":\"" + config.mqttPrefix + "/status\"},{\"t\":\"" + base(d) +
                 "/status\"}],\"avty_mode\":\"all\"";
-  for (const SpotChan &c : d.dt->spots) {
+  for (size_t si = 0; si < d.dt->spots.size(); si++) {
+    const SpotChan &c = d.dt->spots[si];
     char slug[40];
     slugify(c.name, slug, sizeof(slug));
     String topic = config.discPrefix + "/sensor/sma_" + sn + "/" + slug + "/config";
+    const StatusBlob *tb = blobFor(d.dt, si);
+    String ttopic = config.discPrefix + "/sensor/sma_" + sn + "/" + slug + "_text/config";
     if (!spotWanted(c, config.level)) {  // Kanal ist (nicht mehr) gewaehlt: Entitaet in HA entfernen
       mqtt.publish(topic.c_str(), "", true);
+      if (tb) mqtt.publish(ttopic.c_str(), "", true);
       continue;
     }
     OutUnit u = outUnit(c.unit);
@@ -89,6 +103,21 @@ static void publishDiscovery(Device &d) {
     if (c.lvl > 0 && !c.eTag) p += ",\"ent_cat\":\"diagnostic\"";  // Werte der hoeheren Ebenen: Diagnose
     p += "," + dev + "}";
     mqtt.publish(topic.c_str(), p.c_str(), true);
+    if (tb) {  // Statuskanal: zusaetzlich der Klartext
+      String t = "{\"name\":\"" + jsonEsc(c.name) + " Text\",\"uniq_id\":\"sma_" + sn + "_" + slug + "_text\",\"stat_t\":\"" +
+                 base(d) + "/" + slug + "_text\"" + avty;
+      if (c.lvl > 0) t += ",\"ent_cat\":\"diagnostic\"";
+      t += "," + dev + "}";
+      mqtt.publish(ttopic.c_str(), t.c_str(), true);
+    }
+  }
+  // Diagnose je Geraet: Zahl der Abfragen und der Abfragen ohne Antwort
+  const char *dk[2] = {"diag_polls", "diag_timeouts"};
+  const char *dn[2] = {"Abfragen", "Timeouts"};
+  for (int k = 0; k < 2; k++) {
+    String p = String("{\"name\":\"") + dn[k] + "\",\"uniq_id\":\"sma_" + sn + "_" + dk[k] + "\",\"stat_t\":\"" + base(d) + "/" +
+               dk[k] + "\"" + avty + ",\"stat_cla\":\"total_increasing\",\"ent_cat\":\"diagnostic\"," + dev + "}";
+    mqtt.publish((config.discPrefix + "/sensor/sma_" + sn + "/" + dk[k] + "/config").c_str(), p.c_str(), true);
   }
 }
 
@@ -102,7 +131,110 @@ static void publishValues(Device &d) {
     slugify(c.name, slug, sizeof(slug));
     String topic = base(d) + "/" + slug;
     mqtt.publish(topic.c_str(), buf, true);
+    if (c.kind == CH_STATUS) {
+      const StatusBlob *tb = blobFor(d.dt, i);
+      if (tb) {
+        std::string txt;
+        if (!statusTextAt(tb->text, (unsigned)d.vals[i], txt)) txt = "unbekannt (" + std::to_string((unsigned)d.vals[i]) + ")";
+        mqtt.publish((topic + "_text").c_str(), txt.c_str(), true);
+      }
+    }
   }
+  mqtt.publish((base(d) + "/diag_polls").c_str(), String(d.polls).c_str(), true);
+  mqtt.publish((base(d) + "/diag_timeouts").c_str(), String(d.timeouts).c_str(), true);
+}
+
+// ---------------------------------------------------------------- Anlage (Summen ueber alle Geraete)
+static int findSpot(const DevType *t, const char *name, uint8_t kind) {
+  for (size_t i = 0; i < t->spots.size(); i++)
+    if (t->spots[i].kind == kind && !strcmp(t->spots[i].name, name)) return (int)i;
+  return -1;
+}
+
+static void publishPlantDiscovery() {
+  if (!config.discovery) return;
+  String dev = "\"dev\":{\"ids\":[\"sma_anlage\"],\"name\":\"SMA Anlage\",\"mf\":\"SMA\"}";
+  String avty = ",\"avty_t\":\"" + config.mqttPrefix + "/status\"";
+  String pre = config.mqttPrefix + "/anlage/";
+  String p = "{\"name\":\"Gesamtleistung\",\"uniq_id\":\"sma_anlage_pac\",\"stat_t\":\"" + pre + "pac\"" + avty +
+             ",\"unit_of_meas\":\"W\",\"dev_cla\":\"power\",\"stat_cla\":\"measurement\"," + dev + "}";
+  mqtt.publish((config.discPrefix + "/sensor/sma_anlage/pac/config").c_str(), p.c_str(), true);
+  p = "{\"name\":\"Gesamtertrag\",\"uniq_id\":\"sma_anlage_e_total\",\"stat_t\":\"" + pre + "e_total\"" + avty +
+      ",\"unit_of_meas\":\"kWh\",\"dev_cla\":\"energy\",\"stat_cla\":\"total_increasing\",\"sug_dsp_prc\":1," + dev + "}";
+  mqtt.publish((config.discPrefix + "/sensor/sma_anlage/e_total/config").c_str(), p.c_str(), true);
+}
+
+static void publishPlant() {
+  double pac = 0, etot = 0;
+  bool havePac = false, haveEtot = false, etotOk = true;
+  for (const Device &d : devices) {
+    if (!d.dt || !d.dt->ready) {
+      etotOk = false;
+      continue;
+    }
+    int ip = findSpot(d.dt, "Pac", CH_ANALOG), ie = findSpot(d.dt, "E-Total", CH_COUNTER);
+    bool have = d.vals.size() == d.dt->spots.size();
+    if (ip >= 0) {
+      havePac = true;
+      if (d.online && have) pac += d.vals[ip] * outUnit(d.dt->spots[ip].unit).scale;
+    }
+    if (ie >= 0) {
+      OutUnit u = outUnit(d.dt->spots[ie].unit);
+      bool kwh = !strcmp(u.unit, "kWh"), wh = !strcmp(u.unit, "Wh");
+      if (have && (kwh || wh)) {
+        haveEtot = true;
+        etot += d.vals[ie] * u.scale * (wh ? 0.001 : 1);
+      } else {
+        etotOk = false;  // Geraet ohne Wert: Summe waere zu klein, nicht senden
+      }
+    }
+  }
+  String pre = config.mqttPrefix + "/anlage/";
+  char buf[24];
+  if (havePac) {
+    snprintf(buf, sizeof(buf), "%.0f", pac);
+    mqtt.publish((pre + "pac").c_str(), buf, true);
+  }
+  if (haveEtot && etotOk) {
+    snprintf(buf, sizeof(buf), "%.3f", etot);
+    mqtt.publish((pre + "e_total").c_str(), buf, true);
+  }
+}
+
+// ---------------------------------------------------------------- Diagnose des Gateways
+static String espId();
+
+static void publishDiagDiscovery() {
+  if (!config.discovery) return;
+  String id = "sma_esp_" + espId();
+  String dev = "\"dev\":{\"ids\":[\"" + id + "\"],\"name\":\"SMA-ESP\",\"mf\":\"baetzst\",\"mdl\":\"" BOARD_NAME "\",\"sw\":\"" FW_VERSION "\"}";
+  struct E { const char *key, *name, *unit, *cla, *scla; } es[] = {
+      {"uptime", "Laufzeit", "s", "duration", "measurement"},
+      {"rssi", "WLAN-Signal", "dBm", "signal_strength", "measurement"},
+      {"heap", "Freier Speicher", "B", "data_size", "measurement"},
+      {"minheap", "Kleinster freier Speicher", "B", "data_size", "measurement"},
+      {"frames", "G\xC3\xBCltige Frames", "", "", "total_increasing"},
+      {"bad_frames", "Fehlerhafte Frames", "", "", "total_increasing"},
+  };
+  for (const E &e : es) {
+    String p = String("{\"name\":\"") + e.name + "\",\"uniq_id\":\"" + id + "_" + e.key + "\",\"stat_t\":\"" + config.mqttPrefix +
+               "/gateway/" + e.key + "\",\"avty_t\":\"" + config.mqttPrefix + "/status\",\"ent_cat\":\"diagnostic\",\"stat_cla\":\"" +
+               e.scla + "\"";
+    if (e.unit[0]) p += String(",\"unit_of_meas\":\"") + e.unit + "\"";
+    if (e.cla[0]) p += String(",\"dev_cla\":\"") + e.cla + "\"";
+    p += "," + dev + "}";
+    mqtt.publish((config.discPrefix + "/sensor/" + id + "/" + e.key + "/config").c_str(), p.c_str(), true);
+  }
+}
+
+static void publishDiag() {
+  String pre = config.mqttPrefix + "/gateway/";
+  mqtt.publish((pre + "uptime").c_str(), String((uint32_t)(millis() / 1000)).c_str(), true);
+  if (WiFi.status() == WL_CONNECTED) mqtt.publish((pre + "rssi").c_str(), String(WiFi.RSSI()).c_str(), true);
+  mqtt.publish((pre + "heap").c_str(), String(ESP.getFreeHeap()).c_str(), true);
+  mqtt.publish((pre + "minheap").c_str(), String(ESP.getMinFreeHeap()).c_str(), true);
+  mqtt.publish((pre + "frames").c_str(), String(frames).c_str(), true);
+  mqtt.publish((pre + "bad_frames").c_str(), String(badFrames()).c_str(), true);
 }
 
 // ---------------------------------------------------------------- Firmware-Stand
@@ -146,12 +278,33 @@ void mqttLoop() {
     publishFirmware();
     return;
   }
+  if (plantDisc) {
+    plantDisc = false;
+    publishPlantDiscovery();
+    return;
+  }
+  if (diagDisc) {
+    diagDisc = false;
+    publishDiagDiscovery();
+    return;
+  }
+  if (plantPending) {
+    plantPending = false;
+    publishPlant();
+    return;
+  }
+  if ((int32_t)(now - nextDiag) >= 0) {
+    nextDiag = now + 60000;
+    publishDiag();
+    return;
+  }
   // je Durchlauf ein Geraet bedienen, damit der Master nicht ausgebremst wird
   for (Device &d : devices) {
     if (d.pubStatus) {
       d.pubStatus = false;
       String t = base(d) + "/status";
       mqtt.publish(t.c_str(), d.online ? "online" : "offline", true);
+      plantPending = true;
       return;
     }
     if (d.pubDisc && d.dt && d.dt->ready) {
@@ -162,6 +315,7 @@ void mqttLoop() {
     if (d.pubValues) {
       d.pubValues = false;
       publishValues(d);
+      plantPending = true;
       return;
     }
   }

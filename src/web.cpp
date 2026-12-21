@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Weboberflaeche mit Reitern: Status, Einstellungen, Firmware, Log.
 // Design wie bei logamatic-mqtt (github.com/baetzst/heat_can).
+#include <ArduinoJson.h>
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -427,6 +428,11 @@ static void handleSettings() {
   cardClose(p);
   p += "<button class=\"btn w\">Speichern &amp; Neustart</button></form>";
   cardOpen(p, "Wartung");
+  p += "<p><a class=\"btn g\" href=\"/config.json\">Einstellungen herunterladen</a> "
+       "<small>Die Datei enth&auml;lt auch die Passw&ouml;rter (WLAN, MQTT, Weboberfl&auml;che). Sicher aufbewahren.</small></p>"
+       "<form method=\"post\" action=\"/config/import\"><textarea name=\"json\" rows=\"4\" style=\"width:100%\" "
+       "placeholder=\"Inhalt einer gesicherten Datei hier einf&uuml;gen\"></textarea>"
+       "<p><button class=\"btn g\">Einstellungen einspielen</button></p></form>";
   p += "<form method=\"post\" action=\"/reboot\" style=\"display:inline\"><button class=\"btn g\">Neu starten</button></form>"
        "<form method=\"post\" action=\"/reset\" style=\"display:inline\" onsubmit=\"return confirm('Alle Einstellungen zur&uuml;cksetzen?')\">"
        "<button class=\"btn x\">Werkseinstellungen</button></form>";
@@ -483,6 +489,88 @@ static void handleSave() {
   else if (server.arg("webpass").length()) config.webPass = server.arg("webpass");
   saveConfig();
   messagePage("/settings", "ok", "Gespeichert, Neustart &hellip; (Klappt das WLAN nicht, erscheint wieder der Access Point.)");
+  restartAt = millis() + 1500;
+}
+
+// ---------------------------------------------------------------- Einstellungen sichern/einspielen
+static void handleConfigExport() {
+  if (!authorized()) return;
+  JsonDocument doc;
+  doc["firmware"] = FW_VERSION;
+  doc["board"] = BOARD_NAME;
+  doc["ssid"] = config.ssid;
+  doc["wifipass"] = config.wifiPass;
+  doc["webpass"] = config.webPass;
+  doc["baud"] = config.baud;
+  doc["rx"] = config.rxPin;
+  doc["tx"] = config.txPin;
+  doc["de"] = config.dePin;
+  doc["mqhost"] = config.mqttHost;
+  doc["mqport"] = config.mqttPort;
+  doc["mquser"] = config.mqttUser;
+  doc["mqpass"] = config.mqttPass;
+  doc["mqpre"] = config.mqttPrefix;
+  doc["mqdisc"] = config.discPrefix;
+  doc["hadisc"] = config.discovery;
+  doc["level"] = config.level;
+  doc["beta"] = config.betaUpdates;
+  doc["interval"] = config.interval;
+  doc["discmin"] = config.discMin;
+  doc["loglevel"] = logLevel;
+  String out;
+  serializeJsonPretty(doc, out);
+  server.sendHeader("Content-Disposition", "attachment; filename=sma-esp-config.json");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", out);
+}
+
+static void handleConfigImport() {
+  if (!allowPost()) return;
+  JsonDocument doc;
+  String err;
+  if (deserializeJson(doc, server.arg("json"))) err = "Kein g\xC3\xBC" "ltiges JSON";
+  int rx = doc["rx"] | config.rxPin, tx = doc["tx"] | config.txPin, de = doc["de"] | config.dePin;
+  if (!err.length()) err = validatePins(rx, tx, de);
+  if (err.length()) {
+    String p;
+    head(p, "/settings");
+    p += "<div class=\"alert er\">Nicht eingespielt: " + esc(err) + ".</div><p><a class=\"btn g\" href=\"/settings\">Zur&uuml;ck</a></p>";
+    sendPage(p);
+    return;
+  }
+  auto str = [&](const char *k, String &dst) {
+    if (doc[k].is<const char *>()) dst = doc[k].as<String>();
+  };
+  str("ssid", config.ssid);
+  str("wifipass", config.wifiPass);
+  str("webpass", config.webPass);
+  str("mqhost", config.mqttHost);
+  str("mquser", config.mqttUser);
+  str("mqpass", config.mqttPass);
+  String pre = config.mqttPrefix, disc = config.discPrefix;
+  str("mqpre", pre);
+  str("mqdisc", disc);
+  if (pre.length()) config.mqttPrefix = pre;
+  if (disc.length()) config.discPrefix = disc;
+  long baud = doc["baud"] | (long)config.baud;
+  if (baud >= 300 && baud <= 115200) config.baud = baud;
+  config.rxPin = rx;
+  config.txPin = tx;
+  config.dePin = de;
+  long port = doc["mqport"] | (long)config.mqttPort;
+  if (port >= 1 && port <= 65535) config.mqttPort = port;
+  if (doc["hadisc"].is<bool>()) config.discovery = doc["hadisc"];
+  if (doc["beta"].is<bool>()) config.betaUpdates = doc["beta"];
+  long v = doc["level"] | (long)config.level;
+  if (v >= 0 && v <= 2) config.level = v;
+  v = doc["interval"] | (long)config.interval;
+  if (v >= 0 && v <= 3600) config.interval = v;
+  v = doc["discmin"] | (long)config.discMin;
+  if (v >= 0 && v <= 1440) config.discMin = v;
+  v = doc["loglevel"] | (long)logLevel;
+  if (v >= LOG_ERROR && v <= LOG_TRACE) logLevel = v;
+  saveConfig();
+  messagePage("/settings", "ok", "Eingespielt, Neustart &hellip;");
   restartAt = millis() + 1500;
 }
 
@@ -722,6 +810,8 @@ void webBegin() {
     restartAt = millis() + 1500;
   });
   server.on("/firmware", HTTP_GET, handleFirmware);
+  server.on("/config.json", HTTP_GET, handleConfigExport);
+  server.on("/config/import", HTTP_POST, handleConfigImport);
   server.on("/update.json", HTTP_GET, [] {
     if (!authorized()) return;
     server.sendHeader("Cache-Control", "no-store");

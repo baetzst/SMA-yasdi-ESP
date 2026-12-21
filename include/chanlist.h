@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <vector>
 
 // Kanaltyp (cType)
@@ -25,6 +26,28 @@ struct SpotChan {
   uint8_t lvl;      // Lesestufe: 0 Benutzer, 1 Installateur, 2 Service
   bool eTag;        // Tagesertrag, wird immer gesendet
 };
+
+// Texte eines Statuskanals (z. B. Mode, Error): nullgetrennte Liste, der Rohwert ist der Index
+struct StatusBlob {
+  uint16_t spot;     // Index in der Liste der Momentwerte
+  std::string text;
+};
+
+// Text zum Rohwert idx aus der Liste; false, wenn es keinen gibt
+static inline bool statusTextAt(const std::string &blob, unsigned idx, std::string &out) {
+  size_t start = 0;
+  for (unsigned n = 0; start <= blob.size(); n++) {
+    size_t end = blob.find('\0', start);
+    if (end == std::string::npos) end = blob.size();
+    if (n == idx) {
+      out = blob.substr(start, end - start);
+      return start < blob.size() || !out.empty();
+    }
+    if (end >= blob.size()) break;
+    start = end + 1;
+  }
+  return false;
+}
 
 static inline void chanText(char *dst, const uint8_t *src, size_t n) {
   size_t len = 0;
@@ -49,9 +72,11 @@ static inline int spotWidth(uint8_t form) {
 // Liest die Kanalliste (Rohdaten der GET_CINFO-Stuecke hintereinander) und liefert alle
 // Momentwert-Kanaele in Listenreihenfolge, nur diese stehen in der GET_DATA-Antwort.
 // Rueckgabe false: Liste kaputt oder Kanal mit Wertefeld (wird nicht unterstuetzt).
-static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotChan> &out) {
+static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotChan> &out,
+                                 std::vector<StatusBlob> *texts = nullptr) {
   size_t i = 0;
   out.clear();
+  if (texts) texts->clear();
   while (i < len) {
     if (i + 23 > len) return false;
     uint16_t ctype = le16(d + i + 1), ntype = le16(d + i + 3), level = le16(d + i + 5);
@@ -60,6 +85,8 @@ static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotC
     chanText(c.name, d + i + 7, 16);
     i += 23;
     c.gain = 1;
+    const uint8_t *tp = nullptr;
+    size_t tl = 0;
     if (ctype & CH_ANALOG) {
       if (i + 16 > len) return false;
       chanText(c.unit, d + i, 8);
@@ -78,7 +105,9 @@ static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotC
       c.kind = CH_COUNTER;
     } else if (ctype & CH_STATUS) {
       if (i + 2 > len) return false;
-      i += 2 + le16(d + i);
+      tp = d + i + 2;
+      tl = le16(d + i);
+      i += 2 + tl;
       c.kind = CH_STATUS;
     } else {
       return false;
@@ -90,6 +119,7 @@ static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotC
       if (!spotWidth(c.form)) return false;
       c.lvl = (level >> 4) & 0x0F;
       c.eTag = !strcmp(c.name, "E-Tag");
+      if (texts && c.kind == CH_STATUS && tp) texts->push_back({(uint16_t)out.size(), std::string((const char *)tp, tl)});
       out.push_back(c);
     }
   }

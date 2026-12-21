@@ -31,6 +31,28 @@ int main() {
   std::vector<SpotChan> s;
   assert(chanlistSpots(l.data(), l.size(), s));
   assert(s.size() == 4);
+  {  // Statuskanal mit Texten
+    std::vector<uint8_t> m;
+    put(m, 1, 0x0901, 0x0101, 0x0000, "Pac", "W", 1, 0);
+    const char txt[] = "Aus\0MPP\0Stoerung";
+    size_t tl = sizeof(txt) - 1;
+    // Kopf wie put(), dann Laenge und Texte
+    std::vector<uint8_t> h;
+    put(h, 2, 0x0908, 0x0100, 0x0000, "Mode", "", 1, 0);
+    h.push_back(tl & 0xFF); h.push_back(tl >> 8);
+    h.insert(h.end(), txt, txt + tl);
+    m.insert(m.end(), h.begin(), h.end());
+    std::vector<SpotChan> ms;
+    std::vector<StatusBlob> tx;
+    assert(chanlistSpots(m.data(), m.size(), ms, &tx));
+    assert(ms.size() == 2 && ms[1].kind == CH_STATUS);
+    assert(tx.size() == 1 && tx[0].spot == 1);
+    std::string o;
+    assert(statusTextAt(tx[0].text, 0, o) && o == "Aus");
+    assert(statusTextAt(tx[0].text, 1, o) && o == "MPP");
+    assert(statusTextAt(tx[0].text, 2, o) && o == "Stoerung");
+    assert(!statusTextAt(tx[0].text, 3, o));
+  }
   assert(!strcmp(s[0].name, "Pac") && spotWanted(s[0], 0) && s[0].form == 1);
   assert(!strcmp(s[1].name, "Uac") && s[1].form == 4);
   assert(!strcmp(s[2].name, "E-Total") && !spotWanted(s[2], 0) && spotWanted(s[2], 1) && spotWanted(s[2], 2) &&

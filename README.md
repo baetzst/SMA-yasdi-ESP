@@ -30,12 +30,6 @@ Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
 - [ ] **Geraeteliste im Flash speichern.** Seriennummern, Typen und Adressen ueberleben einen Neustart.
       Die Wechselrichter schlafen nachts; ein Neustart in der Nacht findet sonst keine Geraete,
       und die Geraeteseite bleibt bis zum Morgen leer.
-- [ ] **Statustexte statt Zahlen.** Kanaele wie Mode und Error zusaetzlich als Klartext veroeffentlichen
-      (die Texte stehen in der Kanalliste des Geraets).
-- [ ] **Summen ueber alle Geraete.** Eigene Entitaet "Anlage" mit Gesamtleistung und Gesamtertrag.
-- [ ] **Diagnosewerte des Gateways** in Home Assistant: Uptime, WLAN-Signal, freier Speicher,
-      fehlerhafte Frames, je Geraet Timeouts und Antwortzeit.
-- [ ] **Konfiguration sichern und wiederherstellen** als Datei.
 - [ ] **Watchdog**, der das Geraet bei einem Haenger der Hauptschleife neu startet.
 - [ ] **MQTT ueber TLS** (mit Zertifikat).
 - [ ] **Parameter lesen** (Einstellwerte der Geraete) als Anzeige im Webinterface; Schreiben bewusst nicht.
@@ -49,6 +43,12 @@ Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
 - Home-Assistant-Discovery unter `homeassistant/...`: je Wechselrichter ein Geraet mit allen Werten,
   mit Einheit, `device_class` und `state_class` (Energie-Dashboard geeignet), dazu eine
   Update-Entitaet fuer die Firmware des ESP
+- Statuskanaele (z. B. `Mode`, `Error`) zusaetzlich als Klartext unter `<Kanal>_text`, in Home Assistant
+  als eigene Entitaet "<Kanal> Text"
+- Anlage: `<Praefix>/anlage/pac` (Summe der Leistung aller Geraete, die online sind) und
+  `<Praefix>/anlage/e_total` (Summe der Gesamterträge, nur wenn von allen Geraeten ein Wert vorliegt)
+- Diagnose: `<Praefix>/gateway/{uptime,rssi,heap,minheap,frames,bad_frames}` jede Minute und je Geraet
+  `<Seriennummer>/diag_polls`, `diag_timeouts`; in Home Assistant als Diagnose-Entitaeten
 - Einheiten sind vereinheitlicht (mA wird zu A, `grdC` zu C), Werte sind auf sinnvolle Stellen gerundet
 
 ## Weboberflaeche
@@ -60,13 +60,14 @@ oder seiner IP erreichbar.
 - **Status:** Version, Netzwerk, Bus-Zaehler
 - **Geraete:** gefundene Wechselrichter mit allen Werten, Online-Status, neue Suche
 - **Einstellungen:** WLAN mit Netzsuche, Baudrate (Standard 1200), RX/TX/DE-Pins, Abfrageintervall,
-  Kanalebene, MQTT, optionales Web-Passwort (Benutzer `admin`), Neustart, Werkseinstellungen
+  Kanalebene, MQTT, optionales Web-Passwort (Benutzer `admin`), Neustart, Werkseinstellungen,
+  Einstellungen als Datei sichern und wieder einspielen (die Datei enthaelt auch die Passwoerter)
 - **Firmware:** Der ESP prueft nach dem Start, einmal taeglich und beim Oeffnen des Reiters bei
   GitHub, ob es eine neuere Version gibt (Hinweis im Reiter und als Punkt in der Navigation,
   zusaetzlich per MQTT). "Installieren" laedt die Datei fuer das eigene Board aus den Releases und
   startet neu. Testversionen (beta) werden nur angeboten, wenn das Haekchen gesetzt ist.
   Die Verbindung ist verschluesselt, das Zertifikat wird geprueft. Eine Datei hochladen geht weiterhin.
-- **Log:** Live-Ansicht, Pause, Leeren, Download (Puffer 64 KiB im RAM).
+- **Log:** Live-Ansicht, Pause, Leeren, Download (Puffer im RAM: Sniffer 64 KiB, Master 16 KiB).
   "Wenn Speicher voll: Anhalten" behaelt den Anfang einer Aufzeichnung, z. B. die Geraetesuche
 
 Der Access Point ist ohne Passwort: Solange er offen ist, kann jeder in Reichweite die

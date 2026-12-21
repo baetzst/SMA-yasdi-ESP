@@ -9,6 +9,7 @@
 struct DevType {
   char name[9];
   std::vector<SpotChan> spots;
+  std::vector<StatusBlob> statusTexts;  // Textlisten der Statuskanaele
   bool ready = false;      // Kanalliste liegt vor
   uint32_t retryAt = 0;    // nach einem Fehler frueestens dann wieder laden
   uint8_t mismatch = 0;    // Antworten, deren Laenge nicht zur Kanalliste passt (hintereinander)
@@ -24,6 +25,7 @@ struct Device {
   uint32_t lastOk = 0;     // millis() der letzten gueltigen Antwort
   uint32_t nextTry = 0;    // fuer Geraete ohne Antwort (nachts)
   uint32_t polls = 0;
+  uint32_t timeouts = 0;   // Abfragen ohne Antwort seit dem Start
   std::vector<double> vals; // zuletzt gelesene Werte (skaliert), gleiche Reihenfolge wie dt->spots
   bool pubValues = false;  // neue Werte warten auf MQTT
   bool pubStatus = false;  // Online/Offline hat sich geaendert
