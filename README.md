@@ -17,6 +17,7 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
   Im Reiter Geraete geht das auch von Hand ("Kanallisten neu laden").
 - Geraete, die nachts nicht antworten, gelten als offline und werden alle 2 Minuten erneut
   versucht, alle 30 Minuten wird neu gesucht. Neue Geraete werden dabei automatisch gefunden.
+- Ein Watchdog startet das Geraet neu, wenn die Hauptschleife 60 s stehen bleibt; der Grund steht danach im Log.
 - Die Geraeteliste (Seriennummer, Typ, Adresse) liegt im Flash und ueberlebt einen Neustart. Vergessen
   geht im Reiter Geraete ueber "Geraeteliste leeren".
 - Kanalebene einstellbar: nur Benutzerebene (Standard), Benutzer und Installateur, oder alle
@@ -29,7 +30,6 @@ und wird bei Bedarf separat geflasht.
 ## Todo
 Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
 
-- [ ] **Watchdog**, der das Geraet bei einem Haenger der Hauptschleife neu startet.
 - [ ] **MQTT ueber TLS** (mit Zertifikat).
 - [ ] **Parameter lesen** (Einstellwerte der Geraete) als Anzeige im Webinterface; Schreiben bewusst nicht.
 - [ ] **Hardware-Hinweise** in die README: Transceiver (MAX3485 statt MAX485 bei 3,3 V), Vorspannung,

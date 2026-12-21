@@ -3,6 +3,8 @@
 // Im Sniffer-Betrieb bleibt der Sendetreiber aus und TX wird nicht belegt.
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_task_wdt.h>
+#include <esp_idf_version.h>
 #include "smanet.h"
 #include "state.h"
 
@@ -224,6 +226,33 @@ static void sniff() {
   if (lineLen && millis() - lastByteMs > 100) flushLine();
 }
 
+// Watchdog: bleibt die Hauptschleife laenger als WDT_SECONDS stehen, startet das Geraet neu.
+// Der Update-Task laeuft separat und beruehrt die Hauptschleife nicht.
+static const uint32_t WDT_SECONDS = 60;
+
+static void watchdogBegin() {
+#if ESP_IDF_VERSION_MAJOR >= 5
+  esp_task_wdt_config_t c = {};
+  c.timeout_ms = WDT_SECONDS * 1000;
+  c.idle_core_mask = (1 << portNUM_PROCESSORS) - 1;
+  c.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&c) != ESP_OK) esp_task_wdt_init(&c);
+#else
+  esp_task_wdt_init(WDT_SECONDS, true);
+#endif
+  esp_task_wdt_add(nullptr);  // aktuelle Task (Arduino-loopTask)
+}
+
+static void logResetReason() {
+  esp_reset_reason_t r = esp_reset_reason();
+  if (r == ESP_RST_TASK_WDT || r == ESP_RST_INT_WDT || r == ESP_RST_WDT)
+    logMessage("Neustart durch Watchdog (Hauptschleife h\xC3\xA4ngte)", LOG_ERROR);
+  else if (r == ESP_RST_PANIC)
+    logMessage("Neustart nach Absturz (Panic)", LOG_ERROR);
+  else if (r == ESP_RST_BROWNOUT)
+    logMessage("Neustart wegen Unterspannung (Brownout)", LOG_ERROR);
+}
+
 void setup() {
   Serial.begin(115200);
   loadConfig();
@@ -243,9 +272,12 @@ void setup() {
   mqttBegin();
   updateBegin();
   webBegin();
+  logResetReason();
+  watchdogBegin();
 }
 
 void loop() {
+  esp_task_wdt_reset();
   sniff();
   networkLoop();
   masterLoop();
