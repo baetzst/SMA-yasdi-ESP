@@ -161,6 +161,51 @@ static std::vector<uint16_t> usedAddr;  // belegte Adressen (gefundene + bekannt
 static std::vector<uint16_t> wantAddr;  // Zieladresse je gefundenem Geraet
 
 void masterRediscover() { discoverRequested = true; }
+static bool forgetRequested = false;
+void masterForgetDevices() { forgetRequested = true; }
+
+// Geraeteliste im Flash: eine Zeile je Geraet "<Seriennummer> <Typ> <Adresse>"
+static const char *DEVICE_FILE = "/devices.txt";
+
+static void saveDevices() {
+  String out;
+  for (Device &d : devices) {
+    if (!d.serial || !d.type[0] || d.addr == 0xFFFF) continue;
+    out += String(d.serial) + " " + d.type + " " + d.addr + "\n";
+  }
+  File r = LittleFS.open(DEVICE_FILE, "r");
+  if (r) {
+    String old = r.readString();
+    r.close();
+    if (old == out) return;  // unveraendert, Flash schonen
+  }
+  File f = LittleFS.open(DEVICE_FILE, "w");
+  if (!f) return;
+  f.print(out);
+  f.close();
+  logMessage("Master: Ger\xC3\xA4teliste gespeichert", LOG_DEBUG);
+}
+
+static void loadDevices() {
+  File f = LittleFS.open(DEVICE_FILE, "r");
+  if (!f) return;
+  while (f.available() && devices.size() < MAX_DEVICES) {
+    String line = f.readStringUntil('\n');
+    unsigned long serial = 0, addr = 0;
+    char type[9] = {0};
+    if (sscanf(line.c_str(), "%lu %8s %lu", &serial, type, &addr) != 3) continue;
+    if (!serial || addr < 1 || addr > 254 || deviceBySerial(serial)) continue;
+    devices.emplace_back();
+    Device &d = devices.back();
+    d.serial = serial;
+    d.addr = addr;
+    strlcpy(d.type, type, sizeof(d.type));
+    d.dt = findType(d.type);
+    d.pubDisc = true;
+  }
+  f.close();
+  if (devices.size()) logMessage(String("Master: ") + devices.size() + " bekannte Ger\xC3\xA4te aus dem Speicher geladen");
+}
 static bool reloadRequested = false;
 void masterReloadLists() { reloadRequested = true; }
 
@@ -300,6 +345,7 @@ void masterBegin() {
   }
   LittleFS.begin(true);
   devices.reserve(MAX_DEVICES);
+  loadDevices();
   configTime(0, 0, "pool.ntp.org", "time.google.com");
   logMessage("Master: gestartet, nur ein Master darf am Bus sein");
   startDiscovery();
@@ -420,6 +466,7 @@ void masterLoop() {
         req.serial = f.serial;
         logMessage(String("Master: ") + f.type + " gefunden bei Adresse " + f.addr + ", setze " + want, LOG_DEBUG);
       } else {
+        saveDevices();
         setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");
       }
       break;
@@ -494,6 +541,13 @@ void masterLoop() {
         }
         for (DevType *t : reloadTypes) invalidateType(t);
         reloadTypes.clear();
+        if (forgetRequested) {
+          forgetRequested = false;
+          devices.clear();
+          LittleFS.remove(DEVICE_FILE);
+          logMessage("Master: Ger\xC3\xA4teliste geleert");
+          discoverRequested = true;
+        }
         if (needChannelLists()) {
           setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");
           break;

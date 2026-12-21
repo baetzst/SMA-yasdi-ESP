@@ -17,6 +17,8 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
   Im Reiter Geraete geht das auch von Hand ("Kanallisten neu laden").
 - Geraete, die nachts nicht antworten, gelten als offline und werden alle 2 Minuten erneut
   versucht, alle 30 Minuten wird neu gesucht. Neue Geraete werden dabei automatisch gefunden.
+- Die Geraeteliste (Seriennummer, Typ, Adresse) liegt im Flash und ueberlebt einen Neustart. Vergessen
+  geht im Reiter Geraete ueber "Geraeteliste leeren".
 - Kanalebene einstellbar: nur Benutzerebene (Standard), Benutzer und Installateur, oder alle
   Momentwerte. Werte der hoeheren Ebenen erscheinen in Home Assistant als Diagnose.
 
@@ -27,9 +29,6 @@ und wird bei Bedarf separat geflasht.
 ## Todo
 Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
 
-- [ ] **Geraeteliste im Flash speichern.** Seriennummern, Typen und Adressen ueberleben einen Neustart.
-      Die Wechselrichter schlafen nachts; ein Neustart in der Nacht findet sonst keine Geraete,
-      und die Geraeteseite bleibt bis zum Morgen leer.
 - [ ] **Watchdog**, der das Geraet bei einem Haenger der Hauptschleife neu startet.
 - [ ] **MQTT ueber TLS** (mit Zertifikat).
 - [ ] **Parameter lesen** (Einstellwerte der Geraete) als Anzeige im Webinterface; Schreiben bewusst nicht.

@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta15"
+#define FW_VERSION "0.3.0-beta16"
 
 struct Config {
   String ssid;
@@ -67,6 +67,7 @@ void masterBegin();
 void masterLoop();
 void masterOnFrame(const uint8_t *frame, size_t len);  // gueltiger Frames, ab FF 03, ohne FCS
 void masterRediscover();
+void masterForgetDevices();  // Geraeteliste (RAM und Flash) leeren, danach neu suchen
 void masterReloadLists();  // alle Kanallisten verwerfen und neu vom Geraet laden
 String masterState();
 String devicesJson();
