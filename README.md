@@ -8,7 +8,7 @@ SMA-Wechselrichter mit RS485 (SMA-Net / YASDI-Protokoll) direkt mit einem ESP32 
 - MQTT so, dass Home Assistant die Sensoren selbst anlegt (Discovery) und ioBroker je Wert
   einen Datenpunkt bekommt
 
-## Stand (0.3.0-beta, noch nicht auf Hardware getestet)
+## Stand (0.3.0-beta)
 Der **Master** sucht die Geraete, holt die Kanallisten (einmal je Geraetetyp, bei 1200 Baud einige
 Minuten, danach aus dem Flash), fragt alle `Abfrage alle` Sekunden die Momentwerte ab und sendet sie
 per MQTT. **Es darf nur ein Master am Bus sein.**
@@ -23,6 +23,24 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
 Es gibt zwei Firmwares: den **Master** (Standard) und einen reinen **Sniffer** (`esp32dev-sniffer`),
 der nichts sendet und nur den Busverkehr mitschreibt (Log). Der Sniffer ist eine eigene Datei
 und wird bei Bedarf separat geflasht.
+
+## Todo
+Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
+
+- [ ] **Geraeteliste im Flash speichern.** Seriennummern, Typen und Adressen ueberleben einen Neustart.
+      Die Wechselrichter schlafen nachts; ein Neustart in der Nacht findet sonst keine Geraete,
+      und die Geraeteseite bleibt bis zum Morgen leer.
+- [ ] **Statustexte statt Zahlen.** Kanaele wie Mode und Error zusaetzlich als Klartext veroeffentlichen
+      (die Texte stehen in der Kanalliste des Geraets).
+- [ ] **Summen ueber alle Geraete.** Eigene Entitaet "Anlage" mit Gesamtleistung und Gesamtertrag.
+- [ ] **Diagnosewerte des Gateways** in Home Assistant: Uptime, WLAN-Signal, freier Speicher,
+      fehlerhafte Frames, je Geraet Timeouts und Antwortzeit.
+- [ ] **Konfiguration sichern und wiederherstellen** als Datei.
+- [ ] **Watchdog**, der das Geraet bei einem Haenger der Hauptschleife neu startet.
+- [ ] **MQTT ueber TLS** (mit Zertifikat).
+- [ ] **Parameter lesen** (Einstellwerte der Geraete) als Anzeige im Webinterface; Schreiben bewusst nicht.
+- [ ] **Hardware-Hinweise** in die README: Transceiver (MAX3485 statt MAX485 bei 3,3 V), Vorspannung,
+      kein Abschluss bei 1200 Baud noetig, Fehlersuche-Tabelle. Erst nach dem Test mit dem MAX3485.
 
 ## MQTT
 - `<Praefix>/<Seriennummer>/<Kanal>` je Wert, retained (Standardpraefix `sma`), z. B. `sma/123456789/Pac`
@@ -97,6 +115,6 @@ von SMA Solar Technology AG, dessen Quellen als Protokollreferenz dienen.
 Dies ist kein Projekt von SMA.
 
 ## Langer Mitschnitt
-Der Puffer im ESP (64 KiB) reicht fuer etwa 10 Minuten Busverkehr. Fuer laengere Aufzeichnungen
+Der Puffer im Sniffer (64 KiB) reicht fuer etwa 10 Minuten Busverkehr. Fuer laengere Aufzeichnungen
 im Reiter Log die Seite offen und im Vordergrund lassen: Sie schreibt alles mit, ein Klick auf
 "Mitschnitt im Browser speichern" laedt die Datei herunter.
