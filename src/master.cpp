@@ -154,6 +154,7 @@ struct Found {
 static std::vector<Found> found;
 static uint32_t collectStart = 0, lastFound = 0, lastDiscovery = 0, pauseUntil = 0, roundStart = 0;
 static size_t addrIdx = 0, pollIdx = 0;
+static bool polledInRound = false;  // wurde in dieser Runde mindestens ein Geraet abgefragt?
 static bool discoverRequested = false;
 static Device *cinfoDev = nullptr;  // Geraet, dessen Kanalliste gerade geladen wird
 static std::vector<uint16_t> usedAddr;  // belegte Adressen (gefundene + bekannte Geraete)
@@ -310,6 +311,7 @@ static void nextDevicePoll() {
       uint8_t t[4] = {0, 0, 0, 0};
       uint32_t ts = unixNow();
       for (int i = 0; i < 4; i++) t[i] = ts >> (8 * i);
+      polledInRound = true;
       setState(ST_SYN, String("Abfrage ") + d.type);
       reqBegin(0, CMD_SYN_ONLINE, true, t, 4, 0, 0, true, 100);
       return;
@@ -320,6 +322,8 @@ static void nextDevicePoll() {
   setState(ST_PAUSE, "Pause bis zur n\xC3\xA4" "chsten Runde");
   pauseUntil = roundStart + config.interval * 1000UL;
   if ((int32_t)(pauseUntil - now) < 0) pauseUntil = now;
+  // Nachts sind alle Geraete offline und nur alle 2 Minuten faellig: keine Leerlaufschleife bei Intervall 0
+  if (!polledInRound && (int32_t)(pauseUntil - now) < 1000) pauseUntil = now + 1000;
 }
 
 // Adressen planen: Jedes Geraet mit gueltiger, eindeutiger Adresse behaelt sie.
@@ -444,6 +448,7 @@ void masterLoop() {
         reqBegin(todo->addr, CMD_GET_CINFO, false, nullptr, 0, 6000, 3, false, 100);
       } else {
         roundStart = now;
+        polledInRound = false;
         pollIdx = 0;
         nextDevicePoll();
       }
@@ -494,6 +499,7 @@ void masterLoop() {
           startDiscovery();
         } else {
           roundStart = now;
+          polledInRound = false;
           pollIdx = 0;
           nextDevicePoll();
         }
