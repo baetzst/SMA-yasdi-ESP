@@ -25,6 +25,8 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
 - Parameter (Einstellwerte der Geraete) lassen sich im Reiter Geraete ueber "Parameter anzeigen" lesen,
   mit Einheit und Wertebereich. Es wird nur gelesen, nie geschrieben. Gelesen wird in der Pause
   zwischen zwei Abfragerunden (Abfrage `0F 04 00`, ohne SYN_ONLINE).
+- Die Update-Pruefung liest zuerst die kleine Datei `latest.json` aus dem Branch `updates`; die
+  Release-Pipeline traegt dort jedes neue Release ein. Fehlt die Datei, wird die GitHub-API gefragt.
 - Die Geraeteliste (Seriennummer, Typ, Adresse) liegt im Flash und ueberlebt einen Neustart. Vergessen
   geht im Reiter Geraete ueber "Geraeteliste leeren".
 - Kanalebene einstellbar: nur Benutzerebene (Standard), Benutzer und Installateur, oder alle

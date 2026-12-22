@@ -16,6 +16,7 @@
 // Mit Testversionen reicht das neueste Release, sonst das neueste stabile.
 static const char *RELEASES_URL_BETA = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases?per_page=1";
 static const char *RELEASES_URL_STABLE = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases/latest";
+static const char *INDEX_URL = "https://raw.githubusercontent.com/baetzst/SMA-yasdi-ESP/updates/latest.json";
 static const char *ASSET_NAME = "firmware-" BOARD_NAME ".bin";
 
 enum { IDLE = 0, CHECKING = 1, INSTALLING = 2 };
@@ -55,9 +56,8 @@ static String connectError(NetworkClientSecure &client, int code) {
   return msg;
 }
 
-static void doCheck() {
-  waitForTime();
-  logMessage("Update: Pr\xC3\xBC" "fung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6" "\xC3\x9F" "ter Block " + String(ESP.getMaxAllocHeap()) + " B", LOG_DEBUG);
+// Rueckfall: Release-Liste der GitHub-API (gross, braucht viel Speicher)
+static bool checkViaApi(String &err, String &bestTag, String &bestUrl, String &bestPage) {
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;
@@ -66,7 +66,6 @@ static void doCheck() {
   http.setTimeout(10000);
   http.setUserAgent("SMA-ESP/" FW_VERSION);
   http.useHTTP10(true);  // keine Chunked-Antwort: der Strom kann direkt gefiltert gelesen werden
-  String err, bestTag, bestUrl, bestPage;
   bool ok = false;
   if (!http.begin(client, releasesUrl)) {
     err = "Verbindung nicht m\xC3\xB6glich";
@@ -148,6 +147,56 @@ static void doCheck() {
       }
     }
     http.end();
+  }
+  return ok;
+}
+
+// Bevorzugt: kleine Versionsdatei aus dem Branch "updates", von der Release-Pipeline gepflegt:
+// {"stable":{"tag":"v0.3.0","page":"..."},"beta":{"tag":"v0.3.0-beta25","page":"..."}}
+// Die Download-Adresse ergibt sich aus dem Tag.
+static bool checkViaIndex(String &err, String &bestTag, String &bestUrl, String &bestPage) {
+  NetworkClientSecure client;
+  client.useBuiltinCACertBundle();
+  HTTPClient http;
+  http.setConnectTimeout(10000);
+  http.setTimeout(10000);
+  http.setUserAgent("SMA-ESP/" FW_VERSION);
+  if (!http.begin(client, INDEX_URL)) return false;
+  int code = http.GET();
+  if (code != 200) {
+    err = code > 0 ? "Versionsdatei: HTTP " + String(code) : "Versionsdatei nicht erreichbar";
+    http.end();
+    return false;
+  }
+  String body = http.getString();
+  http.end();
+  if (body.length() > 2048) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) {
+    err = "Versionsdatei nicht lesbar";
+    return false;
+  }
+  JsonObject o = doc[config.betaUpdates ? "beta" : "stable"];
+  String tag = o["tag"] | "";
+  if (!parseVersion(tag.startsWith("v") ? tag.c_str() + 1 : tag.c_str()).valid) {
+    err = "Versionsdatei ohne g\xC3\xBCltige Version";
+    return false;
+  }
+  bestTag = tag;
+  bestPage = o["page"] | "";
+  bestUrl = String("https://github.com/baetzst/SMA-yasdi-ESP/releases/download/") + tag + "/" + ASSET_NAME;
+  return true;
+}
+
+static void doCheck() {
+  waitForTime();
+  logMessage("Update: Pr\xC3\xBC" "fung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6" "\xC3\x9F" "ter Block " + String(ESP.getMaxAllocHeap()) + " B", LOG_DEBUG);
+  String err, bestTag, bestUrl, bestPage;
+  bool ok = checkViaIndex(err, bestTag, bestUrl, bestPage);
+  if (!ok) {
+    logMessage("Update: Versionsdatei nicht verf\xC3\xBCgbar" + (err.length() ? " (" + err + ")" : String()) + ", nutze die GitHub-API", LOG_DEBUG);
+    err = "";
+    ok = checkViaApi(err, bestTag, bestUrl, bestPage);
   }
   Lock l;
   if (ok) {

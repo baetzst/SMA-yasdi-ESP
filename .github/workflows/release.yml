@@ -53,3 +53,33 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/*.bin --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" $notes $flags
           fi
+  index:
+    # Pflegt latest.json im Branch "updates": kleine Versionsdatei, die die ESP statt der
+    # grossen GitHub-API-Antwort pruefen (spart Speicher).
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: updates
+      - run: |
+          python3 - <<'PY'
+          import json, os
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          try:
+              data = json.load(open("latest.json"))
+          except Exception:
+              data = {}
+          entry = {"tag": tag, "page": f"https://github.com/{repo}/releases/tag/{tag}"}
+          data["beta"] = entry
+          if "-" not in tag:
+              data["stable"] = entry
+          json.dump(data, open("latest.json", "w"), indent=1)
+          open("latest.json", "a").write("\n")
+          PY
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add latest.json
+          git commit -m "latest.json: $GITHUB_REF_NAME" || exit 0
+          git push
