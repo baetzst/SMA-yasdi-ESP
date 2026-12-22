@@ -288,9 +288,14 @@ static void handleOffsets() {
       std::vector<std::pair<String, String>> ch;
       masterOffsetChannels(d.first, ch);
       for (size_t i = 0; i < ch.size(); i++) {
-        char buf[32];
+        char buf[32] = "";
         double o = channelOffset(d.first, ch[i].first.c_str());
-        snprintf(buf, sizeof(buf), o == 0 ? "" : "%g", o);
+        if (o != 0) {  // bis zu 3 Nachkommastellen, ohne ueberfluessige Nullen
+          snprintf(buf, sizeof(buf), "%.3f", o);
+          char *e = buf + strlen(buf);
+          while (e > buf && e[-1] == '0') *--e = 0;
+          if (e > buf && e[-1] == '.') *--e = 0;
+        }
         rowOpen(p, esc(ch[i].first).c_str());
         p += String("<input name=\"o") + d.first + "_" + i + "\" inputmode=\"decimal\" placeholder=\"0\" value=\"" + buf + "\"> " + esc(ch[i].second);
         rowClose(p);
