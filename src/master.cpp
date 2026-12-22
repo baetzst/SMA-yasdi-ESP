@@ -13,7 +13,7 @@ static std::vector<DevType *> types;
 static std::vector<DevType *> reloadTypes;  // Typen, deren Liste in der Pause verworfen wird
 
 enum State {
-  ST_OFF, ST_DISC, ST_COLLECT, ST_ADDR, ST_CINFO, ST_SYN, ST_SYNWAIT, ST_DATA, ST_PAUSE
+  ST_OFF, ST_DISC, ST_COLLECT, ST_ADDR, ST_CINFO, ST_SYN, ST_SYNWAIT, ST_DATA, ST_PARAM, ST_PAUSE
 };
 static State state = ST_OFF;
 static String stateText = "aus";
@@ -124,6 +124,7 @@ static DevType *findType(const char *name) {
     std::vector<uint8_t> data(f.size());
     f.read(data.data(), data.size());
     f.close();
+    if (!chanlistParams(data.data(), data.size(), t->params, &t->paramTexts)) t->params.clear();
     if (chanlistSpots(data.data(), data.size(), t->spots, &t->statusTexts) && t->spots.size()) {
       t->ready = true;
       logMessage(String("Kanalliste ") + name + " aus dem Speicher: " + t->spots.size() + " Momentwerte", LOG_DEBUG);
@@ -215,6 +216,8 @@ static void invalidateType(DevType *t) {
   t->ready = false;
   t->spots.clear();
   t->statusTexts.clear();
+  t->params.clear();
+  t->paramTexts.clear();
   t->retryAt = 0;
   t->mismatch = 0;
   for (Device &d : devices)
@@ -301,6 +304,7 @@ static bool storeChannelList(DevType *t, const std::vector<uint8_t> &data) {
   if (!chanlistSpots(data.data(), data.size(), spots, &texts) || spots.empty()) return false;
   t->spots = spots;
   t->statusTexts = texts;
+  if (!chanlistParams(data.data(), data.size(), t->params, &t->paramTexts)) t->params.clear();
   t->ready = true;
   File f = LittleFS.open(typeFile(t->name), "w");
   if (f) {
@@ -308,6 +312,41 @@ static bool storeChannelList(DevType *t, const std::vector<uint8_t> &data) {
     f.close();
   }
   return true;
+}
+
+// ---------------------------------------------------------------- Parameter lesen
+// Auf Wunsch aus der Weboberflaeche, nur Lesen. Der Master fragt sie zwischen zwei Abfragerunden ab.
+static uint32_t paramRequest = 0;      // Seriennummer, 0 = keine Anfrage
+static uint32_t paramSerial = 0;       // Geraet, das gerade gelesen wird
+static String paramStatus = "";        // Ergebnistext fuer die Weboberflaeche
+static uint32_t paramStatusSerial = 0;
+
+void masterReadParams(uint32_t serial) {
+  paramRequest = serial;
+  paramStatusSerial = serial;
+  paramStatus = "wartet auf die n\xC3\xA4" "chste Pause zwischen den Abfragen";
+}
+
+static void parseParams(Device &d) {
+  const std::vector<uint8_t> &r = req.rx;
+  DevType *t = d.dt;
+  if (r.size() < PARAM_HEADER || le16(r.data()) != 0x040F) {
+    paramStatus = "Antwort nicht erkannt";
+    return;
+  }
+  std::vector<double> vals(t->params.size());
+  size_t pos = PARAM_HEADER;
+  bool ok = true;
+  for (size_t i = 0; i < t->params.size() && ok; i++) ok = paramValue(t->params[i], r.data(), r.size(), pos, vals[i]);
+  if (!ok || pos != r.size()) {
+    paramStatus = String("Antwort passt nicht zur Kanalliste (") + r.size() + " Byte, erwartet " + (ok ? pos : 0) + ")";
+    logMessage(String("Master: Parameter von ") + d.type + ": " + paramStatus, LOG_WARN);
+    return;
+  }
+  d.pvals.swap(vals);
+  d.paramAt = millis();
+  paramStatus = "";
+  logMessage(String("Master: ") + t->params.size() + " Parameter von " + d.type + " gelesen");
 }
 
 static void parseData(Device &d) {
@@ -533,6 +572,18 @@ void masterLoop() {
         nextDevicePoll();
       }
       break;
+    case ST_PARAM:
+      if (!req.active) {
+        Device *pd = deviceBySerial(paramSerial);
+        if (req.result == 1 && pd) {
+          parseParams(*pd);
+        } else {
+          paramStatus = "keine Antwort vom Ger\xC3\xA4t";
+        }
+        setState(ST_PAUSE, "Pause");
+        pauseUntil = now;
+      }
+      break;
     case ST_PAUSE:
       if ((int32_t)(now - pauseUntil) >= 0) {
         if (reloadRequested) {
@@ -551,6 +602,20 @@ void masterLoop() {
         if (needChannelLists()) {
           setState(ST_CINFO, "Kanallisten pr\xC3\xBC" "fen");
           break;
+        }
+        if (paramRequest) {
+          Device *pd = deviceBySerial(paramRequest);
+          paramRequest = 0;
+          if (!pd || !pd->dt || !pd->dt->ready || !pd->dt->params.size()) {
+            paramStatus = "Keine Parameterliste f\xC3\xBCr dieses Ger\xC3\xA4t";
+          } else {
+            paramSerial = pd->serial;
+            const uint8_t pl[3] = {0x0F, 0x04, 0x00};
+            setState(ST_PARAM, String("Parameter lesen: ") + pd->type);
+            paramStatus = "wird gelesen";
+            reqBegin(pd->addr, CMD_GET_DATA, false, pl, 3, 6000, 2, false, 100);
+            break;
+          }
         }
         if (discoverRequested || (config.discMin && now - lastDiscovery > config.discMin * 60000UL)) {
           discoverRequested = false;
@@ -577,6 +642,40 @@ static String jsonEsc(const char *s) {
     if ((uint8_t)*s >= 0x20) o += *s;
   }
   return o;
+}
+
+String paramsJson(uint32_t serial) {
+  Device *d = deviceBySerial(serial);
+  if (!d) return "{\"status\":\"Ger\xC3\xA4t unbekannt\",\"list\":[]}";
+  String j = "{\"type\":\"" + jsonEsc(d->type) + "\",\"status\":\"" + jsonEsc(paramStatusSerial == serial ? paramStatus.c_str() : "") +
+             "\",\"age\":" + String(d->paramAt ? (long)((millis() - d->paramAt) / 1000) : -1L) + ",\"list\":[";
+  if (d->dt && d->pvals.size() == d->dt->params.size()) {
+    for (size_t k = 0; k < d->pvals.size(); k++) {
+      const SpotChan &c = d->dt->params[k];
+      char vb[32], mn[32], mx[32];
+      String text;
+      if (c.kind == CH_STATUS) {
+        std::string s;
+        for (const StatusBlob &b : d->dt->paramTexts)
+          if (b.spot == k && statusTextAt(b.text, (unsigned)d->pvals[k], s)) text = s.c_str();
+        snprintf(vb, sizeof(vb), "%.0f", d->pvals[k]);
+        mn[0] = mx[0] = 0;
+      } else {
+        if (c.form == 4) snprintf(vb, sizeof(vb), "%g", d->pvals[k]);
+        else snprintf(vb, sizeof(vb), "%.0f", d->pvals[k]);
+        if (c.kind == CH_ANALOG) {
+          snprintf(mn, sizeof(mn), "%g", (double)c.gain);
+          snprintf(mx, sizeof(mx), "%g", (double)c.offset);
+        } else {
+          mn[0] = mx[0] = 0;
+        }
+      }
+      if (k) j += ',';
+      j += String("{\"n\":\"") + jsonEsc(c.name) + "\",\"v\":\"" + vb + "\",\"t\":\"" + jsonEsc(text.c_str()) +
+           "\",\"u\":\"" + jsonEsc(c.unit) + "\",\"min\":\"" + mn + "\",\"max\":\"" + mx + "\"}";
+    }
+  }
+  return j + "]}";
 }
 
 String devicesJson() {

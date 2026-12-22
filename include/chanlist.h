@@ -72,8 +72,10 @@ static inline int spotWidth(uint8_t form) {
 // Liest die Kanalliste (Rohdaten der GET_CINFO-Stuecke hintereinander) und liefert alle
 // Momentwert-Kanaele in Listenreihenfolge, nur diese stehen in der GET_DATA-Antwort.
 // Rueckgabe false: Liste kaputt oder Kanal mit Wertefeld (wird nicht unterstuetzt).
-static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotChan> &out,
-                                 std::vector<StatusBlob> *texts = nullptr) {
+// params = true: statt der Momentwerte die Parameterkanaele (bei Analogkanaelen stehen in gain/offset
+// dann Minimum und Maximum, ein Faktor wird nicht angewendet).
+static inline bool chanlistSelect(const uint8_t *d, size_t len, bool params, std::vector<SpotChan> &out,
+                                  std::vector<StatusBlob> *texts) {
   size_t i = 0;
   out.clear();
   if (texts) texts->clear();
@@ -113,7 +115,7 @@ static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotC
       return false;
     }
     if (i > len) return false;
-    if ((ctype & CH_SPOT) && !(ctype & CH_TEST)) {
+    if (params ? (ctype & CH_PARA) != 0 : ((ctype & CH_SPOT) && !(ctype & CH_TEST))) {
       if (ntype & 0x08) return false;  // Wertefeld: Aufbau unbekannt, dann Offsets unsicher
       c.form = ntype & 0x07;
       if (!spotWidth(c.form)) return false;
@@ -124,6 +126,15 @@ static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotC
     }
   }
   return true;
+}
+
+static inline bool chanlistSpots(const uint8_t *d, size_t len, std::vector<SpotChan> &out,
+                                 std::vector<StatusBlob> *texts = nullptr) {
+  return chanlistSelect(d, len, false, out, texts);
+}
+static inline bool chanlistParams(const uint8_t *d, size_t len, std::vector<SpotChan> &out,
+                                  std::vector<StatusBlob> *texts = nullptr) {
+  return chanlistSelect(d, len, true, out, texts);
 }
 
 // Wird der Kanal bei der eingestellten Ebene gesendet? level: 0 nur Benutzer,
@@ -152,6 +163,25 @@ static inline bool spotValue(const SpotChan &c, const uint8_t *d, size_t len, si
   if (c.kind == CH_ANALOG) value = raw * c.gain + c.offset;
   else if (c.kind == CH_COUNTER) value = raw * c.gain;
   else value = raw;
+  return true;
+}
+
+// Antwort auf GET_DATA mit Maske 040F (Parameter): Maske(2) Index(1) Anzahl(2), dann die Werte
+// der Parameterkanaele in Listenreihenfolge, unskaliert.
+static const size_t PARAM_HEADER = 5;
+
+static inline bool paramValue(const SpotChan &c, const uint8_t *d, size_t len, size_t &pos, double &value) {
+  int w = spotWidth(c.form);
+  if (pos + w > len) return false;
+  if (c.form == 0) value = d[pos];
+  else if (c.form == 1) value = le16(d + pos);
+  else if (c.form == 2) value = (uint32_t)le16(d + pos) | ((uint32_t)le16(d + pos + 2) << 16);
+  else {
+    float f;
+    memcpy(&f, d + pos, 4);
+    value = f;
+  }
+  pos += w;
   return true;
 }
 

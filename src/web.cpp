@@ -257,9 +257,31 @@ static void handleDevices() {
        "document.getElementById('st').textContent=a[0].master+' \u2013 MQTT: '+a[0].mqtt;var h='';"
        "a[1].forEach(function(d){h+='<div class=\"card\"><h6>'+esc(d.type)+' \u2013 Adresse '+d.addr+' \u2013 '+(d.online?'online':'offline')+'</h6><div class=\"b\">';"
        "if(d.age>=0)h+='<p><small>Seriennummer '+d.serial+', letzte Antwort vor '+d.age+' s</small></p>';"
+       "h+='<p><a href=\"/params?d='+d.serial+'\">Parameter anzeigen</a></p>';"
        "d.vals.forEach(function(v){h+='<div class=\"row\"><label>'+esc(v.n)+'</label><div class=\"v\">'+esc(v.v)+' '+esc(v.u)+'</div></div>'});"
        "h+='</div></div>'});document.getElementById('devs').innerHTML=h||'<p>Noch keine Ger&auml;te gefunden.</p>'})"
        ".catch(function(){}).then(function(){setTimeout(upd,3000)})}upd();</script>";
+  sendPage(p);
+}
+
+static void handleParams() {
+  if (!authorized()) return;
+  String p;
+  head(p, "/devices");
+  p += "<p><a href=\"/devices\">&larr; Ger&auml;te</a></p>"
+       "<div class=\"card\"><h6 id=\"t\">Parameter</h6><div class=\"b\"><p><small>Die Parameter werden nur gelesen, "
+       "nicht ge&auml;ndert. Gelesen wird in der n&auml;chsten Pause zwischen zwei Abfragerunden.</small></p>"
+       "<button class=\"btn g\" id=\"rd\">Parameter lesen</button> <span id=\"s\"></span><div id=\"l\"></div></div></div>";
+  p += "<script>var d=new URLSearchParams(location.search).get('d')||'';"
+       "function esc(t){return String(t).replace(/[&<>\"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]})}"
+       "function upd(){fetch('/params.json?d='+encodeURIComponent(d),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){"
+       "document.getElementById('t').textContent='Parameter '+(j.type||'');"
+       "document.getElementById('s').textContent=j.status||(j.age>=0?'gelesen vor '+j.age+' s':'noch nicht gelesen');var h='';"
+       "j.list.forEach(function(v){"
+       "h+='<div class=\"row\"><label>'+esc(v.n)+'</label><div class=\"v\">'+(v.t?esc(v.t)+' ('+esc(v.v)+')':esc(v.v)+(v.u?' '+esc(v.u):''))+"
+       "((v.min!==''||v.max!=='')?' <small>('+esc(v.min)+' bis '+esc(v.max)+')</small>':'')+'</div></div>'});"
+       "document.getElementById('l').innerHTML=h}).catch(function(){}).then(function(){setTimeout(upd,2000)})}"
+       "document.getElementById('rd').onclick=function(){fetch('/params/read?d='+encodeURIComponent(d),{method:'POST'}).then(upd)};upd();</script>";
   sendPage(p);
 }
 
@@ -799,6 +821,17 @@ void webBegin() {
     if (!authorized()) return;
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", devicesJson());
+  });
+  server.on("/params", HTTP_GET, handleParams);
+  server.on("/params.json", HTTP_GET, [] {
+    if (!authorized()) return;
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", paramsJson(strtoul(server.arg("d").c_str(), nullptr, 10)));
+  });
+  server.on("/params/read", HTTP_POST, [] {
+    if (!allowPost()) return;
+    masterReadParams(strtoul(server.arg("d").c_str(), nullptr, 10));
+    server.send(204);
   });
   server.on("/rediscover", HTTP_POST, [] {
     if (!allowPost()) return;

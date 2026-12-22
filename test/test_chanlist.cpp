@@ -74,6 +74,25 @@ int main() {
   assert(spotValue(s[3], r.data(), r.size(), pos, v) && v == 7);
   assert(!spotValue(s[3], r.data(), r.size(), pos, v));  // zu kurz
 
+  // Parameterkanaele: Min/Max statt Faktor, Werte unskaliert, Kopf 5 Byte
+  {
+    std::vector<uint8_t> pl;
+    put(pl, 1, CH_PARA | CH_ANALOG, 0x0102, 0x10, "Plimit", "W", 10.0f, 5000.0f);  // DWORD
+    put(pl, 2, CH_SPOT | CH_ANALOG, 0x0101, 0x00, "Pac", "W", 1, 0);               // kein Parameter
+    put(pl, 3, CH_PARA | CH_ANALOG, 0x0104, 0x10, "Uzwk", "V", 90.0f, 200.0f);      // Float
+    std::vector<SpotChan> ps;
+    assert(chanlistParams(pl.data(), pl.size(), ps) && ps.size() == 2);
+    assert(!strcmp(ps[0].name, "Plimit") && ps[0].gain == 10.0f && ps[0].offset == 5000.0f);
+    std::vector<uint8_t> pr = {0x0F, 0x04, 0x00, 0x02, 0x00};
+    uint32_t pv = 7500; pr.insert(pr.end(), (uint8_t *)&pv, (uint8_t *)&pv + 4);
+    float pf = 123.5f; pr.insert(pr.end(), (uint8_t *)&pf, (uint8_t *)&pf + 4);
+    size_t pp = PARAM_HEADER;
+    double q;
+    assert(paramValue(ps[0], pr.data(), pr.size(), pp, q) && q == 7500);  // ohne Faktor
+    assert(paramValue(ps[1], pr.data(), pr.size(), pp, q) && q == 123.5);
+    assert(pp == pr.size());
+  }
+
   assert(decimalsFor(0.001) == 3 && decimalsFor(1) == 0 && decimalsFor(0.01) == 2);
   assert(decimalsFor(0.00027778) == 4);
   assert(outUnit("mA").scale == 0.001 && !strcmp(outUnit("mA").unit, "A"));

@@ -22,6 +22,9 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
   wird der Server geprueft, ohne Zertifikat ist die Verbindung nur verschluesselt. Waehrend einer
   Firmware-Pruefung oder -Installation trennt das Geraet MQTT kurz, weil beide TLS-Verbindungen zusammen
   nicht in den Speicher passen.
+- Parameter (Einstellwerte der Geraete) lassen sich im Reiter Geraete ueber "Parameter anzeigen" lesen,
+  mit Einheit und Wertebereich. Es wird nur gelesen, nie geschrieben. Gelesen wird in der Pause
+  zwischen zwei Abfragerunden (Abfrage `0F 04 00`, ohne SYN_ONLINE).
 - Die Geraeteliste (Seriennummer, Typ, Adresse) liegt im Flash und ueberlebt einen Neustart. Vergessen
   geht im Reiter Geraete ueber "Geraeteliste leeren".
 - Kanalebene einstellbar: nur Benutzerebene (Standard), Benutzer und Installateur, oder alle
@@ -34,7 +37,6 @@ und wird bei Bedarf separat geflasht.
 ## Todo
 Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
 
-- [ ] **Parameter lesen** (Einstellwerte der Geraete) als Anzeige im Webinterface; Schreiben bewusst nicht.
 - [ ] **Hardware-Hinweise** in die README: Transceiver (MAX3485 statt MAX485 bei 3,3 V), Vorspannung,
       kein Abschluss bei 1200 Baud noetig, Fehlersuche-Tabelle. Erst nach dem Test mit dem MAX3485.
 

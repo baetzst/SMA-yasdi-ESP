@@ -13,7 +13,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "0.3.0-beta22"
+#define FW_VERSION "0.3.0-beta23"
 
 struct Config {
   String ssid;
@@ -69,10 +69,12 @@ void masterBegin();
 void masterLoop();
 void masterOnFrame(const uint8_t *frame, size_t len);  // gueltiger Frames, ab FF 03, ohne FCS
 void masterRediscover();
+void masterReadParams(uint32_t serial);  // Parameter des Geraets lesen (nur lesen)
 void masterForgetDevices();  // Geraeteliste (RAM und Flash) leeren, danach neu suchen
 void masterReloadLists();  // alle Kanallisten verwerfen und neu vom Geraet laden
 String masterState();
 String devicesJson();
+String paramsJson(uint32_t serial);  // gelesene Parameter eines Geraets
 // Firmware-Update von GitHub (update.cpp)
 void updateBegin();
 void updateLoop();
