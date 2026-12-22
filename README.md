@@ -8,7 +8,7 @@ SMA-Wechselrichter mit RS485 (SMA-Net / YASDI-Protokoll) direkt mit einem ESP32 
 - MQTT so, dass Home Assistant die Sensoren selbst anlegt (Discovery) und ioBroker je Wert
   einen Datenpunkt bekommt
 
-## Stand (0.3.0-beta)
+## Stand (1.0)
 Der **Master** sucht die Geraete, holt die Kanallisten (einmal je Geraetetyp, bei 1200 Baud einige
 Minuten, danach aus dem Flash), fragt alle `Abfrage alle` Sekunden die Momentwerte ab und sendet sie
 per MQTT. **Es darf nur ein Master am Bus sein.**

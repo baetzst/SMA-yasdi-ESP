@@ -12,10 +12,7 @@
 #include "state.h"
 #include "version.h"
 
-// Kleine Antworten: bei wenig RAM bricht ein grosser TLS-Transfer ab (IncompleteInput).
-// Mit Testversionen reicht das neueste Release, sonst das neueste stabile.
-static const char *RELEASES_URL_BETA = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases?per_page=1";
-static const char *RELEASES_URL_STABLE = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases/latest";
+// Kleine Versionsdatei statt der grossen GitHub-API-Antwort: spart Speicher fuer den TLS-Aufbau.
 static const char *INDEX_URL = "https://raw.githubusercontent.com/baetzst/SMA-yasdi-ESP/updates/latest.json";
 static const char *ASSET_NAME = "firmware-" BOARD_NAME ".bin";
 
@@ -56,102 +53,7 @@ static String connectError(NetworkClientSecure &client, int code) {
   return msg;
 }
 
-// Rueckfall: Release-Liste der GitHub-API (gross, braucht viel Speicher)
-static bool checkViaApi(String &err, String &bestTag, String &bestUrl, String &bestPage) {
-  NetworkClientSecure client;
-  client.useBuiltinCACertBundle();
-  HTTPClient http;
-  const char *releasesUrl = config.betaUpdates ? RELEASES_URL_BETA : RELEASES_URL_STABLE;
-  http.setConnectTimeout(10000);
-  http.setTimeout(10000);
-  http.setUserAgent("SMA-ESP/" FW_VERSION);
-  http.useHTTP10(true);  // keine Chunked-Antwort: der Strom kann direkt gefiltert gelesen werden
-  bool ok = false;
-  if (!http.begin(client, releasesUrl)) {
-    err = "Verbindung nicht m\xC3\xB6glich";
-  } else {
-    http.addHeader("Accept", "application/vnd.github+json");
-    int code = http.GET();
-    if (code <= 0) {  // einmal wiederholen: TLS-Aufbau scheitert gelegentlich kurzzeitig (Speicher)
-      http.end();
-      client.stop();
-      vTaskDelay(3000 / portTICK_PERIOD_MS);
-      if (http.begin(client, releasesUrl)) {
-        http.addHeader("Accept", "application/vnd.github+json");
-        code = http.GET();
-      }
-    }
-    if (code != 200) {
-      err = code > 0 ? "GitHub antwortet mit HTTP " + String(code) : connectError(client, code);
-    } else {
-      JsonDocument filter;
-      JsonVariant f = config.betaUpdates ? filter[0].to<JsonObject>() : filter.to<JsonObject>();
-      f["tag_name"] = true;
-      f["draft"] = true;
-      f["prerelease"] = true;
-      f["html_url"] = true;
-      f["assets"][0]["name"] = true;
-      f["assets"][0]["browser_download_url"] = true;
-      JsonDocument doc;
-      // Antwort selbst einlesen: Laenge und Dauer ins Log, dann aus dem Speicher auswerten
-      int expect = http.getSize();
-      std::vector<uint8_t> body;
-      body.reserve(expect > 0 && expect < 60000 ? expect : 16384);
-      WiFiClient *stream = http.getStreamPtr();
-      uint32_t t0 = millis(), lastRx = millis();
-      uint8_t buf[512];
-      while (body.size() < 60000 && (expect < 0 || (int)body.size() < expect) && millis() - t0 < 30000) {
-        int n = stream->available();
-        if (n > 0) {
-          n = stream->read(buf, n > (int)sizeof(buf) ? sizeof(buf) : n);
-          if (n > 0) {
-            body.insert(body.end(), buf, buf + n);
-            lastRx = millis();
-          }
-        } else if (!stream->connected() || millis() - lastRx > 10000) {
-          break;
-        } else {
-          vTaskDelay(20 / portTICK_PERIOD_MS);
-        }
-      }
-      logMessage("Update: Antwort " + String((unsigned)body.size()) + " von " + String(expect) + " B in " +
-                     String(millis() - t0) + " ms, frei " + String(ESP.getFreeHeap()) + " B",
-                 LOG_DEBUG);
-      DeserializationError je = deserializeJson(doc, body.data(), body.size(), DeserializationOption::Filter(filter));
-      if (je) {
-        err = String("Antwort von GitHub nicht lesbar (") + je.c_str() + ", " + (unsigned)body.size() + " von " + expect + " B)";
-      } else {
-        ok = true;
-        Version best;
-        auto consider = [&](JsonObject r) {
-          if (r["draft"].as<bool>()) return;
-          if (r["prerelease"].as<bool>() && !config.betaUpdates) return;
-          Version v = parseVersion(r["tag_name"] | "");
-          if (!v.valid) return;
-          String url;
-          for (JsonObject a : r["assets"].as<JsonArray>())
-            if (String(a["name"] | "") == ASSET_NAME) url = a["browser_download_url"] | "";
-          if (!url.length()) return;
-          if (!best.valid || compareVersion(v, best) > 0) {
-            best = v;
-            bestTag = r["tag_name"] | "";
-            bestUrl = url;
-            bestPage = r["html_url"] | "";
-          }
-        };
-        if (doc.is<JsonArray>()) {
-          for (JsonObject r : doc.as<JsonArray>()) consider(r);
-        } else {
-          consider(doc.as<JsonObject>());
-        }
-      }
-    }
-    http.end();
-  }
-  return ok;
-}
-
-// Bevorzugt: kleine Versionsdatei aus dem Branch "updates", von der Release-Pipeline gepflegt:
+// Versionsdatei aus dem Branch "updates", von der Release-Pipeline gepflegt:
 // {"stable":{"tag":"v0.3.0","page":"..."},"beta":{"tag":"v0.3.0-beta25","page":"..."}}
 // Die Download-Adresse ergibt sich aus dem Tag.
 static bool checkViaIndex(String &err, String &bestTag, String &bestUrl, String &bestPage) {
@@ -161,16 +63,28 @@ static bool checkViaIndex(String &err, String &bestTag, String &bestUrl, String 
   http.setConnectTimeout(10000);
   http.setTimeout(10000);
   http.setUserAgent("SMA-ESP/" FW_VERSION);
-  if (!http.begin(client, INDEX_URL)) return false;
+  if (!http.begin(client, INDEX_URL)) {
+    err = "Verbindung nicht m\xC3\xB6glich";
+    return false;
+  }
   int code = http.GET();
+  if (code <= 0) {  // einmal wiederholen: TLS-Aufbau scheitert gelegentlich kurzzeitig (Speicher)
+    http.end();
+    client.stop();
+    vTaskDelay(3000 / portTICK_PERIOD_MS);
+    if (http.begin(client, INDEX_URL)) code = http.GET();
+  }
   if (code != 200) {
-    err = code > 0 ? "Versionsdatei: HTTP " + String(code) : "Versionsdatei nicht erreichbar";
+    err = code > 0 ? "Versionsdatei: HTTP " + String(code) : connectError(client, code);
     http.end();
     return false;
   }
   String body = http.getString();
   http.end();
-  if (body.length() > 2048) return false;
+  if (body.length() > 2048) {
+    err = "Versionsdatei zu gro\xC3\x9F";
+    return false;
+  }
   JsonDocument doc;
   if (deserializeJson(doc, body)) {
     err = "Versionsdatei nicht lesbar";
@@ -178,6 +92,10 @@ static bool checkViaIndex(String &err, String &bestTag, String &bestUrl, String 
   }
   JsonObject o = doc[config.betaUpdates ? "beta" : "stable"];
   String tag = o["tag"] | "";
+  if (!tag.length()) {
+    err = config.betaUpdates ? "Keine Version in der Versionsdatei" : "Noch keine stabile Version ver\xC3\xB6" "ffentlicht";
+    return false;
+  }
   if (!parseVersion(tag.startsWith("v") ? tag.c_str() + 1 : tag.c_str()).valid) {
     err = "Versionsdatei ohne g\xC3\xBCltige Version";
     return false;
@@ -193,11 +111,6 @@ static void doCheck() {
   logMessage("Update: Pr\xC3\xBC" "fung, frei " + String(ESP.getFreeHeap()) + " B, gr\xC3\xB6" "\xC3\x9F" "ter Block " + String(ESP.getMaxAllocHeap()) + " B", LOG_DEBUG);
   String err, bestTag, bestUrl, bestPage;
   bool ok = checkViaIndex(err, bestTag, bestUrl, bestPage);
-  if (!ok) {
-    logMessage("Update: Versionsdatei nicht verf\xC3\xBCgbar" + (err.length() ? " (" + err + ")" : String()) + ", nutze die GitHub-API", LOG_DEBUG);
-    err = "";
-    ok = checkViaApi(err, bestTag, bestUrl, bestPage);
-  }
   Lock l;
   if (ok) {
     if (bestTag.startsWith("v")) bestTag.remove(0, 1);
