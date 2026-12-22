@@ -11,7 +11,10 @@
 #include "state.h"
 #include "version.h"
 
-static const char *RELEASES_URL = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases?per_page=4";
+// Kleine Antworten: bei wenig RAM bricht ein grosser TLS-Transfer ab (IncompleteInput).
+// Mit Testversionen reicht das neueste Release, sonst das neueste stabile.
+static const char *RELEASES_URL_BETA = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases?per_page=1";
+static const char *RELEASES_URL_STABLE = "https://api.github.com/repos/baetzst/SMA-yasdi-ESP/releases/latest";
 static const char *ASSET_NAME = "firmware-" BOARD_NAME ".bin";
 
 enum { IDLE = 0, CHECKING = 1, INSTALLING = 2 };
@@ -57,13 +60,14 @@ static void doCheck() {
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;
+  const char *releasesUrl = config.betaUpdates ? RELEASES_URL_BETA : RELEASES_URL_STABLE;
   http.setConnectTimeout(10000);
   http.setTimeout(10000);
   http.setUserAgent("SMA-ESP/" FW_VERSION);
   http.useHTTP10(true);  // keine Chunked-Antwort: der Strom kann direkt gefiltert gelesen werden
   String err, bestTag, bestUrl, bestPage;
   bool ok = false;
-  if (!http.begin(client, RELEASES_URL)) {
+  if (!http.begin(client, releasesUrl)) {
     err = "Verbindung nicht m\xC3\xB6glich";
   } else {
     http.addHeader("Accept", "application/vnd.github+json");
@@ -72,7 +76,7 @@ static void doCheck() {
       http.end();
       client.stop();
       vTaskDelay(3000 / portTICK_PERIOD_MS);
-      if (http.begin(client, RELEASES_URL)) {
+      if (http.begin(client, releasesUrl)) {
         http.addHeader("Accept", "application/vnd.github+json");
         code = http.GET();
       }
@@ -81,12 +85,13 @@ static void doCheck() {
       err = code > 0 ? "GitHub antwortet mit HTTP " + String(code) : connectError(client, code);
     } else {
       JsonDocument filter;
-      filter[0]["tag_name"] = true;
-      filter[0]["draft"] = true;
-      filter[0]["prerelease"] = true;
-      filter[0]["html_url"] = true;
-      filter[0]["assets"][0]["name"] = true;
-      filter[0]["assets"][0]["browser_download_url"] = true;
+      JsonVariant f = config.betaUpdates ? filter[0].to<JsonObject>() : filter.to<JsonObject>();
+      f["tag_name"] = true;
+      f["draft"] = true;
+      f["prerelease"] = true;
+      f["html_url"] = true;
+      f["assets"][0]["name"] = true;
+      f["assets"][0]["browser_download_url"] = true;
       JsonDocument doc;
       DeserializationError je = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
       if (je) {
@@ -94,21 +99,26 @@ static void doCheck() {
       } else {
         ok = true;
         Version best;
-        for (JsonObject r : doc.as<JsonArray>()) {
-          if (r["draft"].as<bool>()) continue;
-          if (r["prerelease"].as<bool>() && !config.betaUpdates) continue;
+        auto consider = [&](JsonObject r) {
+          if (r["draft"].as<bool>()) return;
+          if (r["prerelease"].as<bool>() && !config.betaUpdates) return;
           Version v = parseVersion(r["tag_name"] | "");
-          if (!v.valid) continue;
+          if (!v.valid) return;
           String url;
           for (JsonObject a : r["assets"].as<JsonArray>())
             if (String(a["name"] | "") == ASSET_NAME) url = a["browser_download_url"] | "";
-          if (!url.length()) continue;
+          if (!url.length()) return;
           if (!best.valid || compareVersion(v, best) > 0) {
             best = v;
             bestTag = r["tag_name"] | "";
             bestUrl = url;
             bestPage = r["html_url"] | "";
           }
+        };
+        if (doc.is<JsonArray>()) {
+          for (JsonObject r : doc.as<JsonArray>()) consider(r);
+        } else {
+          consider(doc.as<JsonObject>());
         }
       }
     }
