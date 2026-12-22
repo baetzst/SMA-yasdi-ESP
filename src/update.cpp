@@ -60,6 +60,7 @@ static void doCheck() {
   http.setConnectTimeout(10000);
   http.setTimeout(10000);
   http.setUserAgent("SMA-ESP/" FW_VERSION);
+  http.useHTTP10(true);  // keine Chunked-Antwort: der Strom kann direkt gefiltert gelesen werden
   String err, bestTag, bestUrl, bestPage;
   bool ok = false;
   if (!http.begin(client, RELEASES_URL)) {
@@ -79,7 +80,6 @@ static void doCheck() {
     if (code != 200) {
       err = code > 0 ? "GitHub antwortet mit HTTP " + String(code) : connectError(client, code);
     } else {
-      String body = http.getString();
       JsonDocument filter;
       filter[0]["tag_name"] = true;
       filter[0]["draft"] = true;
@@ -88,8 +88,9 @@ static void doCheck() {
       filter[0]["assets"][0]["name"] = true;
       filter[0]["assets"][0]["browser_download_url"] = true;
       JsonDocument doc;
-      if (deserializeJson(doc, body, DeserializationOption::Filter(filter))) {
-        err = "Antwort von GitHub nicht lesbar";
+      DeserializationError je = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+      if (je) {
+        err = String("Antwort von GitHub nicht lesbar (") + je.c_str() + ")";
       } else {
         ok = true;
         Version best;
