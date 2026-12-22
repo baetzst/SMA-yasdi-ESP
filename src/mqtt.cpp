@@ -52,7 +52,7 @@ static bool fwPending = false;
 static bool plantPending = false, plantDisc = false, diagDisc = false;
 static uint32_t nextDiag = 0;
 
-static String base(const Device &d) { return config.mqttPrefix + "/" + String(d.serial); }
+static String base(const Device &d) { return config.mqttPrefix + "/" + String(publishSerial(d.serial)); }
 
 static bool connectBroker() {
   String id = "sma-esp-" + String((uint32_t)(ESP.getEfuseMac() >> 16), HEX);
@@ -91,7 +91,7 @@ static const StatusBlob *blobFor(const DevType *t, size_t spot) {
 
 static void publishDiscovery(Device &d) {
   if (!config.discovery || !d.dt) return;
-  String sn = String(d.serial);
+  String sn = String(publishSerial(d.serial));
   String dev = "\"dev\":{\"ids\":[\"sma_" + sn + "\"],\"name\":\"SMA " + jsonEsc(d.type) + " " + sn +
                "\",\"mf\":\"SMA\",\"mdl\":\"" + jsonEsc(d.type) + "\"}";
   String avty = ",\"avty\":[{\"t\":\"" + config.mqttPrefix + "/status\"},{\"t\":\"" + base(d) +

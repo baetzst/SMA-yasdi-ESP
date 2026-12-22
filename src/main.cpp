@@ -40,6 +40,7 @@ void loadConfig() {
   config.mqttTls = prefs.getBool("mqtls", false);
   config.mqttCa = prefs.getString("mqca", "");
   config.energyOffsets = prefs.getString("eoffs", "");
+  config.serialMap = prefs.getString("smap", "");
   config.discPrefix = prefs.getString("mqdisc", "homeassistant");
   config.discovery = prefs.getBool("hadisc", true);
   config.level = prefs.getUChar("level", 0);
@@ -75,6 +76,7 @@ void saveConfig() {
   prefs.putBool("mqtls", config.mqttTls);
   prefs.putString("mqca", config.mqttCa);
   prefs.putString("eoffs", config.energyOffsets);
+  prefs.putString("smap", config.serialMap);
   prefs.putString("mqdisc", config.discPrefix);
   prefs.putBool("hadisc", config.discovery);
   prefs.putUChar("level", config.level);

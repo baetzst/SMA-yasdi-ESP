@@ -15,7 +15,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "1.1.0-beta2"
+#define FW_VERSION "1.1.0-beta3"
 
 struct Config {
   String ssid;
@@ -29,7 +29,8 @@ struct Config {
   String mqttUser, mqttPass;
   String mqttPrefix = "sma";
   bool mqttTls = false;    // MQTT ueber TLS (meist Port 8883)
-  String energyOffsets;    // "Seriennummer=kWh;..." Versatz fuer E-Total (z. B. nach Geraetetausch)
+  String energyOffsets;    // "Seriennummer/Kanal=Wert;..." Versatz fuer Zaehlerkanaele (z. B. nach Geraetetausch); alt: "Seriennummer=kWh" = E-Total
+  String serialMap;        // "echte Nr=gemeldete Nr;..." (z. B. Ersatzgeraet unter der alten Nummer melden)
   String mqttCa;           // CA-Zertifikat (PEM); leer = Zertifikat nicht pruefen
   String discPrefix = "homeassistant";
   bool discovery = true;   // Home-Assistant-Discovery senden
@@ -72,7 +73,10 @@ void masterBegin();
 void masterLoop();
 void masterOnFrame(const uint8_t *frame, size_t len);  // gueltiger Frames, ab FF 03, ohne FCS
 void masterRediscover();
-double energyOffsetKwh(uint32_t serial);  // Versatz fuer den Gesamtertrag aus config.energyOffsets
+uint32_t publishSerial(uint32_t serial);  // Seriennummer fuer MQTT/HA (config.serialMap), sonst die echte
+void masterRepublish();                  // alle Werte und Discovery neu senden
+double channelOffset(uint32_t serial, const char *channel);  // Versatz eines Zaehlerkanals (config.energyOffsets)
+void masterOffsetChannels(uint32_t serial, std::vector<std::pair<String, String>> &out);  // Zaehlerkanaele (Name, Einheit)
 void masterDevices(std::vector<std::pair<uint32_t, String>> &out);  // bekannte Geraete (Seriennummer, Typ)
 void masterReadParams(uint32_t serial);  // Parameter des Geraets lesen (nur lesen)
 void masterForgetDevices();  // Geraeteliste (RAM und Flash) leeren, danach neu suchen

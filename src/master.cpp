@@ -420,17 +420,53 @@ static void parseParams(Device &d) {
   logMessage(String("Master: ") + params.size() + " Parameter von " + d.type + " gelesen");
 }
 
-double energyOffsetKwh(uint32_t serial) {
+double channelOffset(uint32_t serial, const char *channel) {
   const String &s = config.energyOffsets;
-  String key = String(serial) + "=";
+  String key = String(serial) + "/" + channel + "=";
+  String legacy = String(serial) + "=";  // fruehere Form: nur E-Total
+  bool isEtotal = !strcmp(channel, "E-Total");
   int i = 0;
   while (i < (int)s.length()) {
     int e = s.indexOf(';', i);
     if (e < 0) e = s.length();
     if (s.startsWith(key, i)) return s.substring(i + key.length(), e).toDouble();
+    if (isEtotal && s.startsWith(legacy, i)) return s.substring(i + legacy.length(), e).toDouble();
     i = e + 1;
   }
   return 0;
+}
+
+uint32_t publishSerial(uint32_t serial) {
+  const String &s = config.serialMap;
+  String key = String(serial) + "=";
+  int i = 0;
+  while (i < (int)s.length()) {
+    int e = s.indexOf(';', i);
+    if (e < 0) e = s.length();
+    if (s.startsWith(key, i)) {
+      uint32_t v = strtoul(s.c_str() + i + key.length(), nullptr, 10);
+      return v ? v : serial;
+    }
+    i = e + 1;
+  }
+  return serial;
+}
+
+void masterRepublish() {
+  for (Device &d : devices) d.pubDisc = d.pubValues = d.pubStatus = true;
+}
+
+static bool offsetChannel(const SpotChan &c) {
+  if (c.kind != CH_COUNTER) return false;
+  if (strstr(c.name, "Serial") || strchr(c.name, ';') || strchr(c.name, '=')) return false;
+  return true;
+}
+
+void masterOffsetChannels(uint32_t serial, std::vector<std::pair<String, String>> &out) {
+  Device *d = deviceBySerial(serial);
+  if (!d || !d->dt) return;
+  for (const SpotChan &c : d->dt->spots)
+    if (offsetChannel(c)) out.emplace_back(String(c.name), paramUnit(c.unit));
 }
 
 void masterDevices(std::vector<std::pair<uint32_t, String>> &out) {
@@ -457,14 +493,9 @@ static void parseData(Device &d) {
     return;
   }
   t->mismatch = 0;
-  double off = energyOffsetKwh(d.serial);
-  if (off != 0)
-    for (size_t i = 0; i < t->spots.size(); i++) {
-      const SpotChan &c = t->spots[i];
-      if (c.kind != CH_COUNTER || strcmp(c.name, "E-Total")) continue;
-      if (!strcmp(c.unit, "kWh")) vals[i] += off;
-      else if (!strcmp(c.unit, "Wh")) vals[i] += off * 1000.0;
-    }
+  if (config.energyOffsets.length())
+    for (size_t i = 0; i < t->spots.size(); i++)
+      if (offsetChannel(t->spots[i])) vals[i] += channelOffset(d.serial, t->spots[i].name);
   d.vals.swap(vals);
   d.lastOk = millis();
   d.fails = 0;

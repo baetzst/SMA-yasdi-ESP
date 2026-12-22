@@ -271,57 +271,78 @@ static void handleOffsets() {
   head(p, "/offsets");
   std::vector<std::pair<uint32_t, String>> list;
   masterDevices(list);
-  cardOpen(p, "Offset Gesamtertrag");
-  p += "<p><small>Wird auf den Gesamtertrag (E-Total) des Ger&auml;ts addiert, z. B. nach dem Tausch gegen ein "
-       "gebrauchtes Ger&auml;t. Die Summe der Anlage enth&auml;lt den Offset. Der Wert wirkt ab der n&auml;chsten Abfrage; "
-       "in Home Assistant oder ioBroker entsteht dadurch ein Sprung.</small></p>";
+  p += "<p><small>Nach dem Tausch eines Wechselrichters: Der Offset wird auf die Z&auml;hlerst&auml;nde des Ger&auml;ts addiert "
+       "(Differenz = alter Stand minus neuer Stand, in der angezeigten Einheit). Die Anlagensumme enth&auml;lt ihn. "
+       "In Home Assistant oder ioBroker entsteht dadurch einmalig ein Sprung. Optional l&auml;sst sich ein Ger&auml;t unter einer "
+       "anderen Seriennummer melden, damit die Themen und Entit&auml;ten des alten Ger&auml;ts weiterlaufen.</small></p>";
   if (list.empty()) p += "<p>Noch keine Ger&auml;te gefunden.</p>";
   else {
     p += "<form method=\"post\" action=\"/offsets\">";
     for (auto &d : list) {
-      char buf[32];
-      double o = energyOffsetKwh(d.first);
-      snprintf(buf, sizeof(buf), o == 0 ? "" : "%g", o);
-      rowOpen(p, (d.second + " " + String(d.first)).c_str());
-      p += String("<input name=\"o") + d.first + "\" inputmode=\"decimal\" placeholder=\"0\" value=\"" + buf + "\"> kWh";
+      cardOpen(p, (d.second + " " + String(d.first)).c_str());
+      uint32_t ps = publishSerial(d.first);
+      rowOpen(p, "Melden als");
+      p += String("<input name=\"s") + d.first + "\" inputmode=\"numeric\" placeholder=\"" + d.first + "\" value=\"" +
+           (ps != d.first ? String(ps) : String()) + "\">";
       rowClose(p);
+      std::vector<std::pair<String, String>> ch;
+      masterOffsetChannels(d.first, ch);
+      for (size_t i = 0; i < ch.size(); i++) {
+        char buf[32];
+        double o = channelOffset(d.first, ch[i].first.c_str());
+        snprintf(buf, sizeof(buf), o == 0 ? "" : "%g", o);
+        rowOpen(p, esc(ch[i].first).c_str());
+        p += String("<input name=\"o") + d.first + "_" + i + "\" inputmode=\"decimal\" placeholder=\"0\" value=\"" + buf + "\"> " + esc(ch[i].second);
+        rowClose(p);
+      }
+      cardClose(p);
     }
     p += "<button class=\"btn w\">Speichern</button></form>";
   }
-  cardClose(p);
   sendPage(p);
 }
 
-static void handleOffsetsSave() {
-  if (!allowPost()) return;
-  std::vector<std::pair<uint32_t, String>> list;
-  masterDevices(list);
-  String out;
-  auto add = [&](uint32_t serial, double v) {
-    if (v == 0) return;
-    if (out.length()) out += ';';
-    out += String(serial) + "=" + String(v, 3);
-  };
-  // Eintraege fuer derzeit unbekannte Geraete bleiben erhalten
-  const String &old = config.energyOffsets;
+// Eintraege "key=...;" aus einer Liste uebernehmen, deren Schluessel mit der Seriennummer beginnt
+static void keepOtherDevices(const String &old, const std::vector<std::pair<uint32_t, String>> &known, String &out) {
   int i = 0;
   while (i < (int)old.length()) {
     int e = old.indexOf(';', i);
     if (e < 0) e = old.length();
     String item = old.substring(i, e);
     uint32_t s = strtoul(item.c_str(), nullptr, 10);
-    bool known = false;
-    for (auto &d : list) known |= d.first == s;
-    if (!known && item.length()) out += (out.length() ? ";" : "") + item;
+    bool isKnown = false;
+    for (auto &d : known) isKnown |= d.first == s;
+    if (!isKnown && item.length()) out += (out.length() ? ";" : "") + item;
     i = e + 1;
   }
+}
+
+static void handleOffsetsSave() {
+  if (!allowPost()) return;
+  std::vector<std::pair<uint32_t, String>> list;
+  masterDevices(list);
+  String offs, smap;
+  // Eintraege fuer derzeit unbekannte Geraete bleiben erhalten
+  keepOtherDevices(config.energyOffsets, list, offs);
+  keepOtherDevices(config.serialMap, list, smap);
   for (auto &d : list) {
-    String v = server.arg(String("o") + d.first);
-    v.replace(',', '.');
-    add(d.first, v.toDouble());
+    std::vector<std::pair<String, String>> ch;
+    masterOffsetChannels(d.first, ch);
+    for (size_t i = 0; i < ch.size(); i++) {
+      String v = server.arg(String("o") + d.first + "_" + i);
+      v.replace(',', '.');
+      double x = v.toDouble();
+      if (x == 0) continue;
+      offs += (offs.length() ? ";" : "") + String(d.first) + "/" + ch[i].first + "=" + String(x, 3);
+    }
+    uint32_t ns = strtoul(server.arg(String("s") + d.first).c_str(), nullptr, 10);
+    if (ns && ns != d.first) smap += (smap.length() ? ";" : "") + String(d.first) + "=" + String(ns);
   }
-  config.energyOffsets = out;
+  bool serialChanged = smap != config.serialMap;
+  config.energyOffsets = offs;
+  config.serialMap = smap;
   saveConfig();
+  if (serialChanged) masterRepublish();
   server.sendHeader("Location", "/offsets");
   server.send(303, "text/plain", "");
 }
@@ -608,6 +629,7 @@ static void handleConfigExport() {
   doc["mqpass"] = config.mqttPass;
   doc["mqpre"] = config.mqttPrefix;
   doc["eoffs"] = config.energyOffsets;
+  doc["smap"] = config.serialMap;
   doc["mqtls"] = config.mqttTls;
   doc["mqca"] = config.mqttCa;
   doc["mqdisc"] = config.discPrefix;
@@ -651,6 +673,7 @@ static void handleConfigImport() {
   str("mqpre", pre);
   str("mqca", config.mqttCa);
   str("eoffs", config.energyOffsets);
+  str("smap", config.serialMap);
   if (doc["mqtls"].is<bool>()) config.mqttTls = doc["mqtls"];
   str("mqdisc", disc);
   if (pre.length()) config.mqttPrefix = pre;
