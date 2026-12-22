@@ -944,6 +944,7 @@ void webBegin() {
   action("/update/beta", [] {
     config.betaUpdates = server.arg("on") == "1";
     saveConfig();
+    updateCheckNow();  // Auswahl gilt sofort, nicht erst bei der naechsten Pruefung
   });
   server.on("/update", HTTP_POST, handleUpdateDone, handleUpload);
   server.on("/log", HTTP_GET, handleLogPage);
