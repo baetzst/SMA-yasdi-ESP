@@ -22,6 +22,7 @@ struct SpotChan {
   float gain;
   float offset;
   uint8_t form;     // 0 Byte, 1 Word, 2 Dword, 4 Float
+  uint8_t count;    // Anzahl Werte (Feld, hoeherwertiges Byte von nType), mindestens 1
   uint8_t kind;     // CH_ANALOG, CH_COUNTER, CH_DIGITAL oder CH_STATUS
   uint8_t lvl;      // Lesestufe: 0 Benutzer, 1 Installateur, 2 Service
   bool eTag;        // Tagesertrag, wird immer gesendet
@@ -118,6 +119,7 @@ static inline bool chanlistSelect(const uint8_t *d, size_t len, bool params, std
     if (params ? (ctype & CH_PARA) != 0 : ((ctype & CH_SPOT) && !(ctype & CH_TEST))) {
       if (ntype & 0x08) return false;  // Wertefeld: Aufbau unbekannt, dann Offsets unsicher
       c.form = ntype & 0x07;
+      c.count = (ntype >> 8) ? (ntype >> 8) : 1;
       if (!spotWidth(c.form)) return false;
       c.lvl = (level >> 4) & 0x0F;
       c.eTag = !strcmp(c.name, "E-Tag");
@@ -170,8 +172,24 @@ static inline bool spotValue(const SpotChan &c, const uint8_t *d, size_t len, si
 // der Parameterkanaele in Listenreihenfolge, unskaliert.
 static const size_t PARAM_HEADER = 5;
 
-static inline bool paramValue(const SpotChan &c, const uint8_t *d, size_t len, size_t &pos, double &value) {
+// Felder (count > 1, z. B. Versionsstaende aus 10 Bytes) kommen als Hexdump nach arr, value bleibt 0.
+static inline bool paramValue(const SpotChan &c, const uint8_t *d, size_t len, size_t &pos, double &value,
+                              std::string *arr = nullptr) {
   int w = spotWidth(c.form);
+  if (arr) arr->clear();
+  if (c.count > 1) {
+    size_t n = (size_t)w * c.count;
+    if (pos + n > len) return false;
+    if (arr)
+      for (size_t i = 0; i < n; i++) {
+        char b[4];
+        snprintf(b, sizeof(b), i ? " %02X" : "%02X", d[pos + i]);
+        *arr += b;
+      }
+    value = 0;
+    pos += n;
+    return true;
+  }
   if (pos + w > len) return false;
   if (c.form == 0) value = d[pos];
   else if (c.form == 1) value = le16(d + pos);

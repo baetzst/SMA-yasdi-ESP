@@ -278,7 +278,7 @@ static void handleParams() {
        "document.getElementById('t').textContent='Parameter '+(j.type||'');"
        "document.getElementById('s').textContent=j.status||(j.age>=0?'gelesen vor '+j.age+' s':'noch nicht gelesen');var h='';"
        "j.list.forEach(function(v){"
-       "h+='<div class=\"row\"><label>'+esc(v.n)+'</label><div class=\"v\">'+(v.t?esc(v.t)+' ('+esc(v.v)+')':esc(v.v)+(v.u?' '+esc(v.u):''))+"
+       "h+='<div class=\"row\"><label>'+esc(v.n)+'</label><div class=\"v\">'+(v.t?esc(v.t)+(v.v!==''?' ('+esc(v.v)+')':''):esc(v.v)+(v.u?' '+esc(v.u):''))+"
        "((v.min!==''||v.max!=='')?' <small>('+esc(v.min)+' bis '+esc(v.max)+')</small>':'')+'</div></div>'});"
        "document.getElementById('l').innerHTML=h}).catch(function(){}).then(function(){setTimeout(upd,2000)})}"
        "document.getElementById('rd').onclick=function(){fetch('/params/read?d='+encodeURIComponent(d),{method:'POST'}).then(upd)};upd();</script>";

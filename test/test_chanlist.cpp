@@ -91,6 +91,15 @@ int main() {
     assert(paramValue(ps[0], pr.data(), pr.size(), pp, q) && q == 7500);  // ohne Faktor
     assert(paramValue(ps[1], pr.data(), pr.size(), pp, q) && q == 123.5);
     assert(pp == pr.size());
+    // Feld aus 3 Bytes (nType 0x0300): Hexdump, Kopf nur einmal
+    SpotChan af = {};
+    af.form = 0; af.count = 3; af.kind = CH_STATUS;
+    const uint8_t ad[] = {1, 0xAB, 0xFF, 9};
+    size_t ap = 1;
+    std::string hx;
+    assert(paramValue(af, ad, sizeof(ad), ap, q, &hx) && hx == "AB FF 09" && ap == 4);
+    ap = 2;
+    assert(!paramValue(af, ad, sizeof(ad), ap, q, &hx));
   }
 
   assert(decimalsFor(0.001) == 3 && decimalsFor(1) == 0 && decimalsFor(0.01) == 2);

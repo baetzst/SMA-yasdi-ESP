@@ -335,15 +335,17 @@ static void parseParams(Device &d) {
     return;
   }
   std::vector<double> vals(t->params.size());
+  std::vector<std::string> arr(t->params.size());
   size_t pos = PARAM_HEADER;
   bool ok = true;
-  for (size_t i = 0; i < t->params.size() && ok; i++) ok = paramValue(t->params[i], r.data(), r.size(), pos, vals[i]);
+  for (size_t i = 0; i < t->params.size() && ok; i++) ok = paramValue(t->params[i], r.data(), r.size(), pos, vals[i], &arr[i]);
   if (!ok || pos != r.size()) {
     paramStatus = String("Antwort passt nicht zur Kanalliste (") + r.size() + " Byte, erwartet " + (ok ? pos : 0) + ")";
     logMessage(String("Master: Parameter von ") + d.type + ": " + paramStatus, LOG_WARN);
     return;
   }
   d.pvals.swap(vals);
+  d.parr.swap(arr);
   d.paramAt = millis();
   paramStatus = "";
   logMessage(String("Master: ") + t->params.size() + " Parameter von " + d.type + " gelesen");
@@ -649,12 +651,15 @@ String paramsJson(uint32_t serial) {
   if (!d) return "{\"status\":\"Ger\xC3\xA4t unbekannt\",\"list\":[]}";
   String j = "{\"type\":\"" + jsonEsc(d->type) + "\",\"status\":\"" + jsonEsc(paramStatusSerial == serial ? paramStatus.c_str() : "") +
              "\",\"age\":" + String(d->paramAt ? (long)((millis() - d->paramAt) / 1000) : -1L) + ",\"list\":[";
-  if (d->dt && d->pvals.size() == d->dt->params.size()) {
+  if (d->dt && d->pvals.size() == d->dt->params.size() && d->parr.size() == d->pvals.size()) {
     for (size_t k = 0; k < d->pvals.size(); k++) {
       const SpotChan &c = d->dt->params[k];
       char vb[32], mn[32], mx[32];
       String text;
-      if (c.kind == CH_STATUS) {
+      if (k < d->parr.size() && d->parr[k].length()) {
+        text = d->parr[k].c_str();
+        vb[0] = mn[0] = mx[0] = 0;
+      } else if (c.kind == CH_STATUS) {
         std::string s;
         for (const StatusBlob &b : d->dt->paramTexts)
           if (b.spot == k && statusTextAt(b.text, (unsigned)d->pvals[k], s)) text = s.c_str();
