@@ -1,6 +1,10 @@
 {
  "beta": {
-  "tag": "v0.3.0-beta26",
-  "page": "https://github.com/baetzst/SMA-yasdi-ESP/releases/tag/v0.3.0-beta26"
+  "tag": "v1.0.0",
+  "page": "https://github.com/baetzst/SMA-yasdi-ESP/releases/tag/v1.0.0"
+ },
+ "stable": {
+  "tag": "v1.0.0",
+  "page": "https://github.com/baetzst/SMA-yasdi-ESP/releases/tag/v1.0.0"
  }
 }
