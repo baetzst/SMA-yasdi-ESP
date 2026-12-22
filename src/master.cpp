@@ -338,6 +338,27 @@ static bool loadParamList(const char *type, std::vector<SpotChan> &p, std::vecto
 
 static String paramFile(uint32_t serial) { return String("/p_") + serial + ".json"; }
 
+// Einheit aus der Kanalliste: Latin-1-Zeichen (z. B. 0xB0 fuer Grad) nach UTF-8, "grdC" als Grad Celsius
+static String paramUnit(const char *u) {
+  if (!strcmp(u, "grdC")) return "\xC2\xB0" "C";
+  if (!strcmp(u, "grd")) return "\xC2\xB0";
+  String o;
+  for (const uint8_t *p = (const uint8_t *)u; *p; p++) {
+    if (*p < 0x80) o += (char)*p;
+    else {
+      o += (char)(0xC0 | (*p >> 6));
+      o += (char)(0x80 | (*p & 0x3F));
+    }
+  }
+  return o;
+}
+
+// Ganze Zahlen ohne Exponent (Seriennummern, 4294967295), sonst 6 gueltige Stellen
+static void fmtNum(char *b, size_t n, double v) {
+  if (v == floor(v) && fabs(v) < 1e12) snprintf(b, n, "%.0f", v);
+  else snprintf(b, n, "%g", v);
+}
+
 static String paramItem(const SpotChan &c, double val, const std::string &arr, const std::vector<StatusBlob> &texts, size_t k) {
   char vb[32] = "", mn[32] = "", mx[32] = "";
   String text;
@@ -349,14 +370,14 @@ static String paramItem(const SpotChan &c, double val, const std::string &arr, c
       if (b.spot == k && statusTextAt(b.text, (unsigned)val, s)) text = s.c_str();
     snprintf(vb, sizeof(vb), "%.0f", val);
   } else {
-    snprintf(vb, sizeof(vb), c.form == 4 ? "%g" : "%.0f", val);
+    fmtNum(vb, sizeof(vb), val);
     if (c.kind == CH_ANALOG) {
-      snprintf(mn, sizeof(mn), "%g", (double)c.gain);
-      snprintf(mx, sizeof(mx), "%g", (double)c.offset);
+      fmtNum(mn, sizeof(mn), (double)c.gain);
+      fmtNum(mx, sizeof(mx), (double)c.offset);
     }
   }
   return String("{\"n\":\"") + jsonEsc(c.name) + "\",\"v\":\"" + vb + "\",\"t\":\"" + jsonEsc(text.c_str()) +
-         "\",\"u\":\"" + jsonEsc(c.unit) + "\",\"min\":\"" + mn + "\",\"max\":\"" + mx + "\"}";
+         "\",\"u\":\"" + jsonEsc(paramUnit(c.unit).c_str()) + "\",\"min\":\"" + mn + "\",\"max\":\"" + mx + "\"}";
 }
 
 static void parseParams(Device &d) {
