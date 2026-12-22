@@ -420,6 +420,23 @@ static void parseParams(Device &d) {
   logMessage(String("Master: ") + params.size() + " Parameter von " + d.type + " gelesen");
 }
 
+double energyOffsetKwh(uint32_t serial) {
+  const String &s = config.energyOffsets;
+  String key = String(serial) + "=";
+  int i = 0;
+  while (i < (int)s.length()) {
+    int e = s.indexOf(';', i);
+    if (e < 0) e = s.length();
+    if (s.startsWith(key, i)) return s.substring(i + key.length(), e).toDouble();
+    i = e + 1;
+  }
+  return 0;
+}
+
+void masterDevices(std::vector<std::pair<uint32_t, String>> &out) {
+  for (const Device &d : devices) out.emplace_back(d.serial, String(d.type));
+}
+
 static void parseData(Device &d) {
   const std::vector<uint8_t> &r = req.rx;
   DevType *t = d.dt;
@@ -440,6 +457,14 @@ static void parseData(Device &d) {
     return;
   }
   t->mismatch = 0;
+  double off = energyOffsetKwh(d.serial);
+  if (off != 0)
+    for (size_t i = 0; i < t->spots.size(); i++) {
+      const SpotChan &c = t->spots[i];
+      if (c.kind != CH_COUNTER || strcmp(c.name, "E-Total")) continue;
+      if (!strcmp(c.unit, "kWh")) vals[i] += off;
+      else if (!strcmp(c.unit, "Wh")) vals[i] += off * 1000.0;
+    }
   d.vals.swap(vals);
   d.lastOk = millis();
   d.fails = 0;

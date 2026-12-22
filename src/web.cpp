@@ -67,6 +67,7 @@ static void head(String &p, const char *tab) {
   p += "<nav><h1>SMA-ESP</h1>";
   navLink(p, "/", "Status", tab);
   if (config.master) navLink(p, "/devices", "Ger\xC3\xA4te", tab);
+  if (config.master) navLink(p, "/offsets", "Offset", tab);
   navLink(p, "/settings", "Einstellungen", tab);
   navLink(p, "/firmware", updateAvailable() ? "Firmware \xE2\x97\x8F" : "Firmware", tab);
   navLink(p, "/log", "Log", tab);
@@ -262,6 +263,67 @@ static void handleDevices() {
        "h+='</div></div>'});document.getElementById('devs').innerHTML=h||'<p>Noch keine Ger&auml;te gefunden.</p>'})"
        ".catch(function(){}).then(function(){setTimeout(upd,3000)})}upd();</script>";
   sendPage(p);
+}
+
+static void handleOffsets() {
+  if (!authorized()) return;
+  String p;
+  head(p, "/offsets");
+  std::vector<std::pair<uint32_t, String>> list;
+  masterDevices(list);
+  cardOpen(p, "Offset Gesamtertrag");
+  p += "<p><small>Wird auf den Gesamtertrag (E-Total) des Ger&auml;ts addiert, z. B. nach dem Tausch gegen ein "
+       "gebrauchtes Ger&auml;t. Die Summe der Anlage enth&auml;lt den Offset. Der Wert wirkt ab der n&auml;chsten Abfrage; "
+       "in Home Assistant oder ioBroker entsteht dadurch ein Sprung.</small></p>";
+  if (list.empty()) p += "<p>Noch keine Ger&auml;te gefunden.</p>";
+  else {
+    p += "<form method=\"post\" action=\"/offsets\">";
+    for (auto &d : list) {
+      char buf[32];
+      double o = energyOffsetKwh(d.first);
+      snprintf(buf, sizeof(buf), o == 0 ? "" : "%g", o);
+      rowOpen(p, (d.second + " " + String(d.first)).c_str());
+      p += String("<input name=\"o") + d.first + "\" inputmode=\"decimal\" placeholder=\"0\" value=\"" + buf + "\"> kWh";
+      rowClose(p);
+    }
+    p += "<button class=\"btn w\">Speichern</button></form>";
+  }
+  cardClose(p);
+  sendPage(p);
+}
+
+static void handleOffsetsSave() {
+  if (!allowPost()) return;
+  std::vector<std::pair<uint32_t, String>> list;
+  masterDevices(list);
+  String out;
+  auto add = [&](uint32_t serial, double v) {
+    if (v == 0) return;
+    if (out.length()) out += ';';
+    out += String(serial) + "=" + String(v, 3);
+  };
+  // Eintraege fuer derzeit unbekannte Geraete bleiben erhalten
+  const String &old = config.energyOffsets;
+  int i = 0;
+  while (i < (int)old.length()) {
+    int e = old.indexOf(';', i);
+    if (e < 0) e = old.length();
+    String item = old.substring(i, e);
+    uint32_t s = strtoul(item.c_str(), nullptr, 10);
+    bool known = false;
+    for (auto &d : list) known |= d.first == s;
+    if (!known && item.length()) out += (out.length() ? ";" : "") + item;
+    i = e + 1;
+  }
+  for (auto &d : list) {
+    String v = server.arg(String("o") + d.first);
+    v.replace(',', '.');
+    add(d.first, v.toDouble());
+  }
+  config.energyOffsets = out;
+  saveConfig();
+  server.sendHeader("Location", "/offsets");
+  server.send(303, "text/plain", "");
 }
 
 static void handleParams() {
@@ -545,6 +607,7 @@ static void handleConfigExport() {
   doc["mquser"] = config.mqttUser;
   doc["mqpass"] = config.mqttPass;
   doc["mqpre"] = config.mqttPrefix;
+  doc["eoffs"] = config.energyOffsets;
   doc["mqtls"] = config.mqttTls;
   doc["mqca"] = config.mqttCa;
   doc["mqdisc"] = config.discPrefix;
@@ -587,6 +650,7 @@ static void handleConfigImport() {
   String pre = config.mqttPrefix, disc = config.discPrefix;
   str("mqpre", pre);
   str("mqca", config.mqttCa);
+  str("eoffs", config.energyOffsets);
   if (doc["mqtls"].is<bool>()) config.mqttTls = doc["mqtls"];
   str("mqdisc", disc);
   if (pre.length()) config.mqttPrefix = pre;
@@ -822,6 +886,8 @@ void webBegin() {
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", devicesJson());
   });
+  server.on("/offsets", HTTP_GET, handleOffsets);
+  server.on("/offsets", HTTP_POST, handleOffsetsSave);
   server.on("/params", HTTP_GET, handleParams);
   server.on("/params.json", HTTP_GET, [] {
     if (!authorized()) return;

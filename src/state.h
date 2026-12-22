@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 #include <Arduino.h>
+#include <utility>
+#include <vector>
 #include "logbuf.h"
 
 // Zwei getrennte Firmwares: Master (Standard) und Sniffer (nur mithoeren, -DSNIFFER_ONLY)
@@ -13,7 +15,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.1.0-beta1"
 
 struct Config {
   String ssid;
@@ -27,6 +29,7 @@ struct Config {
   String mqttUser, mqttPass;
   String mqttPrefix = "sma";
   bool mqttTls = false;    // MQTT ueber TLS (meist Port 8883)
+  String energyOffsets;    // "Seriennummer=kWh;..." Versatz fuer E-Total (z. B. nach Geraetetausch)
   String mqttCa;           // CA-Zertifikat (PEM); leer = Zertifikat nicht pruefen
   String discPrefix = "homeassistant";
   bool discovery = true;   // Home-Assistant-Discovery senden
@@ -69,6 +72,8 @@ void masterBegin();
 void masterLoop();
 void masterOnFrame(const uint8_t *frame, size_t len);  // gueltiger Frames, ab FF 03, ohne FCS
 void masterRediscover();
+double energyOffsetKwh(uint32_t serial);  // Versatz fuer den Gesamtertrag aus config.energyOffsets
+void masterDevices(std::vector<std::pair<uint32_t, String>> &out);  // bekannte Geraete (Seriennummer, Typ)
 void masterReadParams(uint32_t serial);  // Parameter des Geraets lesen (nur lesen)
 void masterForgetDevices();  // Geraeteliste (RAM und Flash) leeren, danach neu suchen
 void masterReloadLists();  // alle Kanallisten verwerfen und neu vom Geraet laden
