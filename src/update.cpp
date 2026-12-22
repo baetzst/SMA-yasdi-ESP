@@ -159,6 +159,8 @@ static void doCheck() {
     pageUrl = bestPage;
     available = bestUrl.length() && compareVersion(parseVersion(bestTag.c_str()), parseVersion(FW_VERSION)) > 0;
     errorText = bestUrl.length() ? "" : "Keine Version f\xC3\xBCr dieses Board gefunden";
+    logMessage(String("Update: Pr\xC3\xBC" "fung ok, neueste Version ") + (bestTag.length() ? bestTag : String("-")) +
+               (available ? " (Update verf\xC3\xBCgbar)" : ""));
     if (!checked || was != available || wasLatest != latest) changed = true;
     checked = true;
   } else {
