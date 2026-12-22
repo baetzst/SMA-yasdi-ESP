@@ -74,6 +74,12 @@ int main() {
   assert(spotValue(s[3], r.data(), r.size(), pos, v) && v == 7);
   assert(!spotValue(s[3], r.data(), r.size(), pos, v));  // zu kurz
 
+  {
+    std::vector<uint8_t> nl;
+    put(nl, 1, CH_SPOT | CH_COUNTER, 0x0102, 0x00, "Netz-Ein", "", 1, 0);
+    std::vector<SpotChan> ns;
+    assert(chanlistSpots(nl.data(), nl.size(), ns) && !strcmp(ns[0].unit, "h"));
+  }
   // Parameterkanaele: Min/Max statt Faktor, Werte unskaliert, Kopf 5 Byte
   {
     std::vector<uint8_t> pl;

@@ -27,7 +27,7 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
   zwischen zwei Abfragerunden (Abfrage `0F 04 00`, ohne SYN_ONLINE).
 - Die Update-Pruefung liest zuerst die kleine Datei `latest.json` aus dem Branch `updates`; die
   Release-Pipeline traegt dort jedes neue Release ein. Fehlt die Datei, wird die GitHub-API gefragt.
-- Unter "Offset" laesst sich pro Geraet fuer jeden Zaehlerwert (E-Total, h-Total, Netz-Ein ...) ein Versatz
+- Unter "Offset" laesst sich pro Geraet fuer die Zaehler, die nach einem Tausch fortzuschreiben sind (E-Total, h-Total, h-On, Netz-Ein ...), einen Versatz
   eintragen, z. B. nach einem Geraetetausch (Differenz alter minus neuer Stand). Er wird in MQTT und in der
   Anlagensumme beruecksichtigt. Optional meldet sich ein Geraet unter einer anderen Seriennummer, damit
   Themen und Entitaeten des alten Geraets weiterlaufen.

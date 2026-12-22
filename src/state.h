@@ -15,7 +15,7 @@
 #define BOARD_NAME "unbekannt"
 #endif
 
-#define FW_VERSION "1.1.0-beta4"
+#define FW_VERSION "1.1.0-beta5"
 
 struct Config {
   String ssid;

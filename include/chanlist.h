@@ -106,6 +106,8 @@ static inline bool chanlistSelect(const uint8_t *d, size_t len, bool params, std
       memcpy(&c.gain, d + i + 8, 4);
       i += 12;
       c.kind = CH_COUNTER;
+      // "Netz-Ein" liefert keine Einheit, sind aber Stunden
+      if (!c.unit[0] && !strcmp(c.name, "Netz-Ein")) strcpy(c.unit, "h");
     } else if (ctype & CH_STATUS) {
       if (i + 2 > len) return false;
       tp = d + i + 2;
