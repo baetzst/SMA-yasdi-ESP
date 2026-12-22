@@ -10,8 +10,6 @@ struct DevType {
   char name[9];
   std::vector<SpotChan> spots;
   std::vector<StatusBlob> statusTexts;  // Textlisten der Statuskanaele
-  std::vector<SpotChan> params;         // Parameterkanaele (nur lesen)
-  std::vector<StatusBlob> paramTexts;
   bool ready = false;      // Kanalliste liegt vor
   uint32_t retryAt = 0;    // nach einem Fehler frueestens dann wieder laden
   uint8_t mismatch = 0;    // Antworten, deren Laenge nicht zur Kanalliste passt (hintereinander)
@@ -32,9 +30,7 @@ struct Device {
   bool pubValues = false;  // neue Werte warten auf MQTT
   bool pubStatus = false;  // Online/Offline hat sich geaendert
   bool pubDisc = false;    // Discovery muss (neu) gesendet werden
-  std::vector<std::string> parr; // Felder als Hexdump (leer bei einzelnen Werten)
-  std::vector<double> pvals; // zuletzt gelesene Parameter, Reihenfolge wie dt->params
-  uint32_t paramAt = 0;    // millis() des Lesens, 0 = noch nie
+  uint32_t paramAt = 0;    // millis() des Lesens, 0 = noch nie; die Werte liegen in /p_<Seriennummer>.json
 };
 
 extern std::vector<Device> devices;

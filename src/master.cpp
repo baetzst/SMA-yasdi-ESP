@@ -124,7 +124,6 @@ static DevType *findType(const char *name) {
     std::vector<uint8_t> data(f.size());
     f.read(data.data(), data.size());
     f.close();
-    if (!chanlistParams(data.data(), data.size(), t->params, &t->paramTexts)) t->params.clear();
     if (chanlistSpots(data.data(), data.size(), t->spots, &t->statusTexts) && t->spots.size()) {
       t->ready = true;
       logMessage(String("Kanalliste ") + name + " aus dem Speicher: " + t->spots.size() + " Momentwerte", LOG_DEBUG);
@@ -216,8 +215,6 @@ static void invalidateType(DevType *t) {
   t->ready = false;
   t->spots.clear();
   t->statusTexts.clear();
-  t->params.clear();
-  t->paramTexts.clear();
   t->retryAt = 0;
   t->mismatch = 0;
   for (Device &d : devices)
@@ -304,7 +301,6 @@ static bool storeChannelList(DevType *t, const std::vector<uint8_t> &data) {
   if (!chanlistSpots(data.data(), data.size(), spots, &texts) || spots.empty()) return false;
   t->spots = spots;
   t->statusTexts = texts;
-  if (!chanlistParams(data.data(), data.size(), t->params, &t->paramTexts)) t->params.clear();
   t->ready = true;
   File f = LittleFS.open(typeFile(t->name), "w");
   if (f) {
@@ -327,28 +323,80 @@ void masterReadParams(uint32_t serial) {
   paramStatus = "wartet auf die n\xC3\xA4" "chste Pause zwischen den Abfragen";
 }
 
+static String jsonEsc(const char *s);
+
+// Die Parameterliste wird nur zum Lesen kurz aus dem Flash geholt und nicht im RAM gehalten:
+// der TLS-Aufbau fuer Update und MQTT braucht einen grossen zusammenhaengenden Speicherblock.
+static bool loadParamList(const char *type, std::vector<SpotChan> &p, std::vector<StatusBlob> &tx) {
+  File f = LittleFS.open(typeFile(type), "r");
+  if (!f) return false;
+  std::vector<uint8_t> data(f.size());
+  f.read(data.data(), data.size());
+  f.close();
+  return chanlistParams(data.data(), data.size(), p, &tx) && p.size();
+}
+
+static String paramFile(uint32_t serial) { return String("/p_") + serial + ".json"; }
+
+static String paramItem(const SpotChan &c, double val, const std::string &arr, const std::vector<StatusBlob> &texts, size_t k) {
+  char vb[32] = "", mn[32] = "", mx[32] = "";
+  String text;
+  if (arr.length()) {
+    text = arr.c_str();
+  } else if (c.kind == CH_STATUS) {
+    std::string s;
+    for (const StatusBlob &b : texts)
+      if (b.spot == k && statusTextAt(b.text, (unsigned)val, s)) text = s.c_str();
+    snprintf(vb, sizeof(vb), "%.0f", val);
+  } else {
+    snprintf(vb, sizeof(vb), c.form == 4 ? "%g" : "%.0f", val);
+    if (c.kind == CH_ANALOG) {
+      snprintf(mn, sizeof(mn), "%g", (double)c.gain);
+      snprintf(mx, sizeof(mx), "%g", (double)c.offset);
+    }
+  }
+  return String("{\"n\":\"") + jsonEsc(c.name) + "\",\"v\":\"" + vb + "\",\"t\":\"" + jsonEsc(text.c_str()) +
+         "\",\"u\":\"" + jsonEsc(c.unit) + "\",\"min\":\"" + mn + "\",\"max\":\"" + mx + "\"}";
+}
+
 static void parseParams(Device &d) {
   const std::vector<uint8_t> &r = req.rx;
-  DevType *t = d.dt;
   if (r.size() < PARAM_HEADER || le16(r.data()) != 0x040F) {
     paramStatus = "Antwort nicht erkannt";
     return;
   }
-  std::vector<double> vals(t->params.size());
-  std::vector<std::string> arr(t->params.size());
+  std::vector<SpotChan> params;
+  std::vector<StatusBlob> texts;
+  if (!loadParamList(d.type, params, texts)) {
+    paramStatus = "Keine Parameterliste f\xC3\xBCr dieses Ger\xC3\xA4t";
+    return;
+  }
+  File out = LittleFS.open(paramFile(d.serial), "w");
+  if (!out) {
+    paramStatus = "Speichern nicht m\xC3\xB6glich";
+    return;
+  }
   size_t pos = PARAM_HEADER;
   bool ok = true;
-  for (size_t i = 0; i < t->params.size() && ok; i++) ok = paramValue(t->params[i], r.data(), r.size(), pos, vals[i], &arr[i]);
+  for (size_t i = 0; i < params.size() && ok; i++) {
+    double v = 0;
+    std::string arr;
+    ok = paramValue(params[i], r.data(), r.size(), pos, v, &arr);
+    if (ok) {
+      if (i) out.print(',');
+      out.print(paramItem(params[i], v, arr, texts, i));
+    }
+  }
+  out.close();
   if (!ok || pos != r.size()) {
+    LittleFS.remove(paramFile(d.serial));
     paramStatus = String("Antwort passt nicht zur Kanalliste (") + r.size() + " Byte, erwartet " + (ok ? pos : 0) + ")";
     logMessage(String("Master: Parameter von ") + d.type + ": " + paramStatus, LOG_WARN);
     return;
   }
-  d.pvals.swap(vals);
-  d.parr.swap(arr);
   d.paramAt = millis();
   paramStatus = "";
-  logMessage(String("Master: ") + t->params.size() + " Parameter von " + d.type + " gelesen");
+  logMessage(String("Master: ") + params.size() + " Parameter von " + d.type + " gelesen");
 }
 
 static void parseData(Device &d) {
@@ -608,7 +656,7 @@ void masterLoop() {
         if (paramRequest) {
           Device *pd = deviceBySerial(paramRequest);
           paramRequest = 0;
-          if (!pd || !pd->dt || !pd->dt->ready || !pd->dt->params.size()) {
+          if (!pd || !pd->dt || !pd->dt->ready) {
             paramStatus = "Keine Parameterliste f\xC3\xBCr dieses Ger\xC3\xA4t";
           } else {
             paramSerial = pd->serial;
@@ -651,33 +699,12 @@ String paramsJson(uint32_t serial) {
   if (!d) return "{\"status\":\"Ger\xC3\xA4t unbekannt\",\"list\":[]}";
   String j = "{\"type\":\"" + jsonEsc(d->type) + "\",\"status\":\"" + jsonEsc(paramStatusSerial == serial ? paramStatus.c_str() : "") +
              "\",\"age\":" + String(d->paramAt ? (long)((millis() - d->paramAt) / 1000) : -1L) + ",\"list\":[";
-  if (d->dt && d->pvals.size() == d->dt->params.size() && d->parr.size() == d->pvals.size()) {
-    for (size_t k = 0; k < d->pvals.size(); k++) {
-      const SpotChan &c = d->dt->params[k];
-      char vb[32], mn[32], mx[32];
-      String text;
-      if (k < d->parr.size() && d->parr[k].length()) {
-        text = d->parr[k].c_str();
-        vb[0] = mn[0] = mx[0] = 0;
-      } else if (c.kind == CH_STATUS) {
-        std::string s;
-        for (const StatusBlob &b : d->dt->paramTexts)
-          if (b.spot == k && statusTextAt(b.text, (unsigned)d->pvals[k], s)) text = s.c_str();
-        snprintf(vb, sizeof(vb), "%.0f", d->pvals[k]);
-        mn[0] = mx[0] = 0;
-      } else {
-        if (c.form == 4) snprintf(vb, sizeof(vb), "%g", d->pvals[k]);
-        else snprintf(vb, sizeof(vb), "%.0f", d->pvals[k]);
-        if (c.kind == CH_ANALOG) {
-          snprintf(mn, sizeof(mn), "%g", (double)c.gain);
-          snprintf(mx, sizeof(mx), "%g", (double)c.offset);
-        } else {
-          mn[0] = mx[0] = 0;
-        }
-      }
-      if (k) j += ',';
-      j += String("{\"n\":\"") + jsonEsc(c.name) + "\",\"v\":\"" + vb + "\",\"t\":\"" + jsonEsc(text.c_str()) +
-           "\",\"u\":\"" + jsonEsc(c.unit) + "\",\"min\":\"" + mn + "\",\"max\":\"" + mx + "\"}";
+  if (d->paramAt) {
+    File f = LittleFS.open(paramFile(serial), "r");
+    if (f) {
+      j.reserve(j.length() + f.size() + 4);
+      j += f.readString();
+      f.close();
     }
   }
   return j + "]}";
