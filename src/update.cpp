@@ -8,6 +8,7 @@
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
 #include <time.h>
+#include <vector>
 #include "state.h"
 #include "version.h"
 
@@ -93,9 +94,33 @@ static void doCheck() {
       f["assets"][0]["name"] = true;
       f["assets"][0]["browser_download_url"] = true;
       JsonDocument doc;
-      DeserializationError je = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+      // Antwort selbst einlesen: Laenge und Dauer ins Log, dann aus dem Speicher auswerten
+      int expect = http.getSize();
+      std::vector<uint8_t> body;
+      body.reserve(expect > 0 && expect < 60000 ? expect : 16384);
+      WiFiClient *stream = http.getStreamPtr();
+      uint32_t t0 = millis(), lastRx = millis();
+      uint8_t buf[512];
+      while (body.size() < 60000 && (expect < 0 || (int)body.size() < expect) && millis() - t0 < 30000) {
+        int n = stream->available();
+        if (n > 0) {
+          n = stream->read(buf, n > (int)sizeof(buf) ? sizeof(buf) : n);
+          if (n > 0) {
+            body.insert(body.end(), buf, buf + n);
+            lastRx = millis();
+          }
+        } else if (!stream->connected() || millis() - lastRx > 10000) {
+          break;
+        } else {
+          vTaskDelay(20 / portTICK_PERIOD_MS);
+        }
+      }
+      logMessage("Update: Antwort " + String((unsigned)body.size()) + " von " + String(expect) + " B in " +
+                     String(millis() - t0) + " ms, frei " + String(ESP.getFreeHeap()) + " B",
+                 LOG_DEBUG);
+      DeserializationError je = deserializeJson(doc, body.data(), body.size(), DeserializationOption::Filter(filter));
       if (je) {
-        err = String("Antwort von GitHub nicht lesbar (") + je.c_str() + ")";
+        err = String("Antwort von GitHub nicht lesbar (") + je.c_str() + ", " + (unsigned)body.size() + " von " + expect + " B)";
       } else {
         ok = true;
         Version best;
@@ -138,6 +163,7 @@ static void doCheck() {
     checked = true;
   } else {
     errorText = err;
+    logMessage("Update: Pr\xC3\xBC" "fung fehlgeschlagen: " + err, LOG_WARN);
   }
   state = IDLE;
 }
