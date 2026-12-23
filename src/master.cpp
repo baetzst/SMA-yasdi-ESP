@@ -460,7 +460,7 @@ static bool offsetChannel(const SpotChan &c) {
   // Nur Zaehler, die nach einem Geraetetausch fortgeschrieben werden sollen (keine Ereignis-,
   // Fehler- oder Schreibzaehler, keine Seriennummern, keine absoluten Lebensdauerwerte)
   static const char *const names[] = {"E-Total",    "E-Total DC",  "h-Total",    "h-Total DC",       "h-On",      "Netz-Ein",
-                                      "Betr.-Ein DC", "Anz. Einsch. DC", "Mt.TotOpTmh", "Mt.TotTmh", "Op.GriSwCnt"};
+                                      "Betr.-Ein DC", "Anz. Einsch. DC", "Mt.TotOpTmh", "Mt.TotTmh", "Op.GriSwCnt", "Mt.AbskWh"};
   if (c.kind != CH_COUNTER) return false;
   for (const char *n : names)
     if (!strcmp(c.name, n)) return true;
