@@ -46,6 +46,9 @@ Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
 - [ ] **Hardware-Hinweise** in die README: Transceiver (MAX3485 statt MAX485 bei 3,3 V), Vorspannung,
       kein Abschluss bei 1200 Baud noetig, Fehlersuche-Tabelle. Erst nach dem Test mit dem MAX3485.
 - [ ] **Offset mit bis zu 10 Nachkommastellen** (Reiter Offset, bisher 3). Vor dem Release umsetzen.
+- [ ] **Offset pro Geraet aktivierbar** (Haken im grauen Kartenkopf im Reiter Offset). Erst bei aktiviertem
+      Haken werden die Felder zum Anpassen eingeblendet, sonst ist der Reiter zu unuebersichtlich. Vor dem
+      Release umsetzen.
 
 ## MQTT
 - `<Praefix>/<Seriennummer>/<Kanal>` je Wert, retained (Standardpraefix `sma`), z. B. `sma/123456789/Pac`
