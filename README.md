@@ -27,10 +27,10 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
   zwischen zwei Abfragerunden (Abfrage `0F 04 00`, ohne SYN_ONLINE).
 - Die Update-Pruefung liest zuerst die kleine Datei `latest.json` aus dem Branch `updates`; die
   Release-Pipeline traegt dort jedes neue Release ein. Fehlt die Datei, wird die GitHub-API gefragt.
-- Unter "Offset" laesst sich pro Geraet fuer die Zaehler, die nach einem Tausch fortzuschreiben sind (E-Total, h-Total, h-On, Netz-Ein ...), einen Versatz
-  eintragen, z. B. nach einem Geraetetausch (Differenz alter minus neuer Stand). Er wird in MQTT und in der
-  Anlagensumme beruecksichtigt. Optional meldet sich ein Geraet unter einer anderen Seriennummer, damit
-  Themen und Entitaeten des alten Geraets weiterlaufen.
+- Unter "Offset" lassen sich Zaehlerwerte eines Geraets anpassen (z. B. nach einem Tausch, Differenz alter
+  minus neuer Stand, bis zu 10 Nachkommastellen). Pro Geraet wird der Offset mit einem Haken aktiviert.
+  Optional meldet sich ein Geraet unter einer anderen Seriennummer, damit Themen und Entitaeten des
+  alten Geraets weiterlaufen.
 - Die Geraeteliste (Seriennummer, Typ, Adresse) liegt im Flash und ueberlebt einen Neustart. Vergessen
   geht im Reiter Geraete ueber "Geraeteliste leeren".
 - Kanalebene einstellbar: nur Benutzerebene (Standard), Benutzer und Installateur, oder alle
@@ -45,10 +45,6 @@ Offene Punkte. Sobald ein Punkt umgesetzt ist, wird er hier gestrichen.
 
 - [ ] **Hardware-Hinweise** in die README: Transceiver (MAX3485 statt MAX485 bei 3,3 V), Vorspannung,
       kein Abschluss bei 1200 Baud noetig, Fehlersuche-Tabelle. Erst nach dem Test mit dem MAX3485.
-- [ ] **Offset mit bis zu 10 Nachkommastellen** (Reiter Offset, bisher 3). Vor dem Release umsetzen.
-- [ ] **Offset pro Geraet aktivierbar** (Haken im grauen Kartenkopf im Reiter Offset). Erst bei aktiviertem
-      Haken werden die Felder zum Anpassen eingeblendet, sonst ist der Reiter zu unuebersichtlich. Vor dem
-      Release umsetzen.
 
 ## MQTT
 - `<Praefix>/<Seriennummer>/<Kanal>` je Wert, retained (Standardpraefix `sma`), z. B. `sma/123456789/Pac`

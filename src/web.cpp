@@ -271,27 +271,31 @@ static void handleOffsets() {
   head(p, "/offsets");
   std::vector<std::pair<uint32_t, String>> list;
   masterDevices(list);
-  p += "<p><small>Nach dem Tausch eines Wechselrichters: Der Offset wird auf die Z&auml;hlerst&auml;nde des Ger&auml;ts addiert "
-       "(Differenz = alter Stand minus neuer Stand, in der angezeigten Einheit). Die Anlagensumme enth&auml;lt ihn. "
-       "In Home Assistant oder ioBroker entsteht dadurch einmalig ein Sprung. Optional l&auml;sst sich ein Ger&auml;t unter einer "
-       "anderen Seriennummer melden, damit die Themen und Entit&auml;ten des alten Ger&auml;ts weiterlaufen.</small></p>";
+  p += "<p><small>Die Werte eines Ger&auml;ts lassen sich &uuml;ber Offsets anpassen, z. B. nach einem Tausch. "
+       "Optional kann ein Ger&auml;t unter einer anderen Seriennummer gemeldet werden. "
+       "Ohne Haken ist der Offset aus und gel&ouml;scht.</small></p>";
   if (list.empty()) p += "<p>Noch keine Ger&auml;te gefunden.</p>";
   else {
     p += "<form method=\"post\" action=\"/offsets\">";
     for (auto &d : list) {
-      cardOpen(p, (d.second + " " + String(d.first)).c_str());
       uint32_t ps = publishSerial(d.first);
+      std::vector<std::pair<String, String>> ch;
+      masterOffsetChannels(d.first, ch);
+      bool active = ps != d.first;
+      for (auto &c : ch) active |= channelOffset(d.first, c.first.c_str()) != 0;
+      p += String("<div class=\"card\"><h6><label><input type=\"checkbox\" name=\"a") + d.first + "\" value=\"1\"" +
+           (active ? " checked" : "") + " onchange=\"document.getElementById('f" + d.first +
+           "').style.display=this.checked?'':'none'\"> " + d.second + " " + String(d.first) + "</label></h6><div class=\"b\">" +
+           "<div id=\"f" + d.first + "\"" + (active ? "" : " style=\"display:none\"") + ">";
       rowOpen(p, "Melden als");
       p += String("<input name=\"s") + d.first + "\" inputmode=\"numeric\" placeholder=\"" + d.first + "\" value=\"" +
            (ps != d.first ? String(ps) : String()) + "\">";
       rowClose(p);
-      std::vector<std::pair<String, String>> ch;
-      masterOffsetChannels(d.first, ch);
       for (size_t i = 0; i < ch.size(); i++) {
         char buf[32] = "";
         double o = channelOffset(d.first, ch[i].first.c_str());
-        if (o != 0) {  // bis zu 3 Nachkommastellen, ohne ueberfluessige Nullen
-          snprintf(buf, sizeof(buf), "%.3f", o);
+        if (o != 0) {  // bis zu 10 Nachkommastellen, ohne ueberfluessige Nullen
+          snprintf(buf, sizeof(buf), "%.10f", o);
           char *e = buf + strlen(buf);
           while (e > buf && e[-1] == '0') *--e = 0;
           if (e > buf && e[-1] == '.') *--e = 0;
@@ -300,6 +304,7 @@ static void handleOffsets() {
         p += String("<input name=\"o") + d.first + "_" + i + "\" inputmode=\"decimal\" placeholder=\"0\" value=\"" + buf + "\"> " + esc(ch[i].second);
         rowClose(p);
       }
+      p += "</div>";
       cardClose(p);
     }
     p += "<button class=\"btn w\">Speichern</button></form>";
@@ -331,6 +336,7 @@ static void handleOffsetsSave() {
   keepOtherDevices(config.energyOffsets, list, offs);
   keepOtherDevices(config.serialMap, list, smap);
   for (auto &d : list) {
+    if (server.arg(String("a") + d.first) != "1") continue;  // Offset aus: Werte entfallen
     std::vector<std::pair<String, String>> ch;
     masterOffsetChannels(d.first, ch);
     for (size_t i = 0; i < ch.size(); i++) {
@@ -338,7 +344,7 @@ static void handleOffsetsSave() {
       v.replace(',', '.');
       double x = v.toDouble();
       if (x == 0) continue;
-      offs += (offs.length() ? ";" : "") + String(d.first) + "/" + ch[i].first + "=" + String(x, 3);
+      offs += (offs.length() ? ";" : "") + String(d.first) + "/" + ch[i].first + "=" + String(x, 10);
     }
     uint32_t ns = strtoul(server.arg(String("s") + d.first).c_str(), nullptr, 10);
     if (ns && ns != d.first) smap += (smap.length() ? ";" : "") + String(d.first) + "=" + String(ns);
