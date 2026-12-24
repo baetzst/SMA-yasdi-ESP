@@ -301,7 +301,7 @@ static void handleOffsets() {
           if (e > buf && e[-1] == '.') *--e = 0;
         }
         rowOpen(p, esc(ch[i].first).c_str());
-        p += String("<input name=\"o") + d.first + "_" + i + "\" inputmode=\"decimal\" placeholder=\"0\" value=\"" + buf + "\"> " + esc(ch[i].second);
+        p += String("<input name=\"o") + d.first + "_" + i + "\" inputmode=\"text\" pattern=\"-?[0-9]*[.,]?[0-9]*\" placeholder=\"0\" value=\"" + buf + "\"> " + esc(ch[i].second);
         rowClose(p);
       }
       p += "</div>";

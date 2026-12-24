@@ -8,7 +8,7 @@ SMA-Wechselrichter mit RS485 (SMA-Net / YASDI-Protokoll) direkt mit einem ESP32 
 - MQTT so, dass Home Assistant die Sensoren selbst anlegt (Discovery) und ioBroker je Wert
   einen Datenpunkt bekommt
 
-## Stand (1.0)
+## Stand (1.1)
 Der **Master** sucht die Geraete, holt die Kanallisten (einmal je Geraetetyp, bei 1200 Baud einige
 Minuten, danach aus dem Flash), fragt alle `Abfrage alle` Sekunden die Momentwerte ab und sendet sie
 per MQTT. **Es darf nur ein Master am Bus sein.**
@@ -25,12 +25,16 @@ per MQTT. **Es darf nur ein Master am Bus sein.**
 - Parameter (Einstellwerte der Geraete) lassen sich im Reiter Geraete ueber "Parameter anzeigen" lesen,
   mit Einheit und Wertebereich. Es wird nur gelesen, nie geschrieben. Gelesen wird in der Pause
   zwischen zwei Abfragerunden (Abfrage `0F 04 00`, ohne SYN_ONLINE).
-- Die Update-Pruefung liest zuerst die kleine Datei `latest.json` aus dem Branch `updates`; die
-  Release-Pipeline traegt dort jedes neue Release ein. Fehlt die Datei, wird die GitHub-API gefragt.
-- Unter "Offset" lassen sich Zaehlerwerte eines Geraets anpassen (z. B. nach einem Tausch, Differenz alter
-  minus neuer Stand, bis zu 10 Nachkommastellen). Pro Geraet wird der Offset mit einem Haken aktiviert.
-  Optional meldet sich ein Geraet unter einer anderen Seriennummer, damit Themen und Entitaeten des
-  alten Geraets weiterlaufen.
+- Die Update-Pruefung liest die kleine Datei `latest.json` aus dem Branch `updates`; die
+  Release-Pipeline traegt dort jedes neue Release ein ("stable" = neueste stabile Version, "beta" =
+  neuestes Release ueberhaupt). Das braucht wenig Speicher fuer die TLS-Verbindung.
+- Unter "Offset" lassen sich Zaehlerwerte eines Geraets anpassen, z. B. nach einem Tausch
+  (E-Total, h-Total, h-On, Netz-Ein ...). Eingetragen wird die **Differenz** (alter minus neuer Stand, auch
+  negativ, bis zu 10 Nachkommastellen), die zum Wert addiert wird, in MQTT und in der Anlagensumme.
+  Pro Geraet wird der Offset mit einem Haken aktiviert; ohne Haken ist er aus und geloescht.
+  Optional meldet sich ein Geraet unter einer anderen Seriennummer ("Melden als"), damit Themen und
+  Entitaeten des alten Geraets weiterlaufen. In Home Assistant oder ioBroker gibt es beim Setzen
+  einmalig einen Sprung.
 - Die Geraeteliste (Seriennummer, Typ, Adresse) liegt im Flash und ueberlebt einen Neustart. Vergessen
   geht im Reiter Geraete ueber "Geraeteliste leeren".
 - Kanalebene einstellbar: nur Benutzerebene (Standard), Benutzer und Installateur, oder alle
@@ -68,7 +72,9 @@ Oberflaeche unter http://192.168.4.1. Im Heimnetz ist er unter http://sma-esp.lo
 oder seiner IP erreichbar.
 
 - **Status:** Version, Netzwerk, Bus-Zaehler
-- **Geraete:** gefundene Wechselrichter mit allen Werten, Online-Status, neue Suche
+- **Geraete:** gefundene Wechselrichter mit allen Werten, Online-Status, neue Suche, Geraeteliste leeren,
+  je Geraet "Parameter anzeigen"
+- **Offset:** Zaehlerwerte je Geraet anpassen, optional unter anderer Seriennummer melden (siehe oben)
 - **Einstellungen:** WLAN mit Netzsuche, Baudrate (Standard 1200), RX/TX/DE-Pins, Abfrageintervall,
   Kanalebene, MQTT, optionales Web-Passwort (Benutzer `admin`), Neustart, Werkseinstellungen,
   Einstellungen als Datei sichern und wieder einspielen (die Datei enthaelt auch die Passwoerter)
@@ -106,8 +112,10 @@ Die Partitionierung (`partitions.csv`, zwei App-Partitionen mit je 1,75 MB, 448 
 Kanallisten) aendert sich nur beim Flashen per USB. Ein Wechsel auf eine Version mit anderer
 Partitionierung geht deshalb nicht per Update. Ab `0.3.0-beta1` bleibt sie gleich.
 
-Releases entstehen, wenn ein Tag `vX.Y.Z` oder `vX.Y.Z-betaN` gepusht wird. Der Workflow baut alle
-Boards und haengt `firmware-<board>.bin` an das Release. Tags mit Zusatz (`-beta1`) sind Vorabversionen.
+Releases entstehen, wenn ein Tag `vX.Y.Z` oder `vX.Y.Z-betaN` gepusht wird (der Tag muss zu `FW_VERSION`
+in `src/state.h` passen). Der Workflow baut alle Boards und haengt `firmware-<board>.bin` an das Release,
+die Beschreibung stammt aus `release-notes/<tag>.md`. Danach traegt er das Release in `latest.json`
+(Branch `updates`) ein. Tags mit Zusatz (`-beta1`) sind Vorabversionen.
 
 ## Aufzeichnen mit dem Sniffer
 Die Sniffer-Firmware flashen. Dann im Reiter Log bei "Wenn Speicher voll" "Anhalten" waehlen,
